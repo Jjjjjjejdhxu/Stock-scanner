@@ -1,0 +1,83 @@
+"""Technical indicators implemented in plain pandas (no TA-Lib dependency)."""
+from __future__ import annotations
+
+import numpy as np
+import pandas as pd
+
+
+def sma(s: pd.Series, n: int) -> pd.Series:
+    return s.rolling(n, min_periods=n).mean()
+
+
+def ema(s: pd.Series, n: int) -> pd.Series:
+    return s.ewm(span=n, adjust=False, min_periods=n).mean()
+
+
+def rsi(close: pd.Series, n: int = 14) -> pd.Series:
+    delta = close.diff()
+    gain = delta.clip(lower=0).ewm(alpha=1 / n, adjust=False, min_periods=n).mean()
+    loss = (-delta.clip(upper=0)).ewm(alpha=1 / n, adjust=False, min_periods=n).mean()
+    rs = gain / loss.replace(0, np.nan)
+    out = 100 - 100 / (1 + rs)
+    return out.where(loss != 0, 100.0).where(gain.notna())
+
+
+def macd(close: pd.Series, fast: int = 12, slow: int = 26, signal: int = 9):
+    line = ema(close, fast) - ema(close, slow)
+    sig = line.ewm(span=signal, adjust=False, min_periods=signal).mean()
+    return line, sig, line - sig
+
+
+def atr(high: pd.Series, low: pd.Series, close: pd.Series, n: int = 14) -> pd.Series:
+    prev = close.shift()
+    tr = pd.concat([high - low, (high - prev).abs(), (low - prev).abs()], axis=1).max(axis=1)
+    return tr.ewm(alpha=1 / n, adjust=False, min_periods=n).mean()
+
+
+def add_indicators(g: pd.DataFrame) -> pd.DataFrame:
+    """Add indicator columns to a single symbol's history (sorted by date)."""
+    g = g.copy()
+    c = g["close"]
+    for n in (20, 50, 200):
+        g[f"sma_{n}"] = sma(c, n)
+    for n in (9, 21):
+        g[f"ema_{n}"] = ema(c, n)
+    g["rsi_14"] = rsi(c, 14)
+    g["macd"], g["macd_signal"], g["macd_hist"] = macd(c)
+    g["change_pct"] = c.pct_change() * 100
+    g["return_1m_pct"] = c.pct_change(21) * 100
+    g["return_3m_pct"] = c.pct_change(63) * 100
+
+    window = min(252, len(g))
+    hi_src = g["high"] if "high" in g else c
+    lo_src = g["low"] if "low" in g else c
+    g["high_52w"] = hi_src.rolling(window, min_periods=1).max()
+    g["low_52w"] = lo_src.rolling(window, min_periods=1).min()
+    g["pct_from_52w_high"] = (c / g["high_52w"] - 1) * 100
+    g["high_20d_prev"] = hi_src.shift(1).rolling(20, min_periods=20).max()
+
+    if "volume" in g:
+        g["avg_volume_20"] = sma(g["volume"], 20)
+        g["volume_ratio"] = g["volume"] / g["avg_volume_20"]
+    if {"high", "low"}.issubset(g.columns):
+        g["atr_14"] = atr(g["high"], g["low"], c, 14)
+    return g
+
+
+def latest_with_prev(df: pd.DataFrame) -> pd.DataFrame:
+    """Compute indicators per symbol and return one row per symbol (latest bar).
+
+    Previous-bar values are added with a ``__prev`` suffix so rules can detect crossovers.
+    """
+    rows = []
+    for sym, g in df.groupby("symbol", sort=False):
+        g = add_indicators(g.sort_values("date"))
+        last = g.iloc[-1].copy()
+        if len(g) > 1:
+            prev = g.iloc[-2]
+            for col in g.columns:
+                if col not in ("symbol", "date"):
+                    last[f"{col}__prev"] = prev[col]
+        last["bars"] = len(g)
+        rows.append(last)
+    return pd.DataFrame(rows).reset_index(drop=True)

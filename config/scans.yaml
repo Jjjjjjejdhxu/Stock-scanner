@@ -1,0 +1,139 @@
+# Starter scan library. Edit freely — the app reloads this file on every run.
+#
+# Fields:
+#   mode:   history (OHLCV per date) | snapshot (one row per stock) | any
+#   logic:  all (AND) | any (OR)
+#   signal: bullish | bearish | neutral   (bearish scans subtract from score)
+#   weight: contribution to score
+# Condition ops: <, <=, >, >=, ==, !=, crosses_above, crosses_below
+#   value: compare to a number   |  ref: compare to another column  |  mult: multiply the right side
+
+scans:
+  # ---------- Technical (history mode) ----------
+  - name: Golden Cross
+    description: 50-day SMA crossed above 200-day SMA on the latest bar
+    mode: history
+    signal: bullish
+    weight: 3
+    conditions:
+      - {field: sma_50, op: crosses_above, ref: sma_200}
+
+  - name: Death Cross
+    description: 50-day SMA crossed below 200-day SMA on the latest bar
+    mode: history
+    signal: bearish
+    weight: 3
+    conditions:
+      - {field: sma_50, op: crosses_below, ref: sma_200}
+
+  - name: Oversold in Uptrend
+    description: RSI below 35 while price is above the 200-day SMA (pullback buy)
+    mode: history
+    signal: bullish
+    weight: 2
+    conditions:
+      - {field: rsi_14, op: "<", value: 35}
+      - {field: close, op: ">", ref: sma_200}
+
+  - name: Overbought
+    description: RSI above 70
+    mode: history
+    signal: bearish
+    weight: 1
+    conditions:
+      - {field: rsi_14, op: ">", value: 70}
+
+  - name: 20-Day Breakout on Volume
+    description: Close above prior 20-day high with volume ≥ 1.5× 20-day average
+    mode: history
+    signal: bullish
+    weight: 3
+    conditions:
+      - {field: close, op: ">", ref: high_20d_prev}
+      - {field: volume_ratio, op: ">=", value: 1.5}
+
+  - name: Near 52-Week High
+    description: Within 5% of the 52-week high
+    mode: history
+    signal: bullish
+    weight: 1
+    conditions:
+      - {field: pct_from_52w_high, op: ">=", value: -5}
+
+  - name: MACD Bullish Crossover
+    description: MACD line crossed above signal line
+    mode: history
+    signal: bullish
+    weight: 2
+    conditions:
+      - {field: macd, op: crosses_above, ref: macd_signal}
+
+  - name: MACD Bearish Crossover
+    description: MACD line crossed below signal line
+    mode: history
+    signal: bearish
+    weight: 2
+    conditions:
+      - {field: macd, op: crosses_below, ref: macd_signal}
+
+  - name: Strong Uptrend
+    description: Price > 20 SMA > 50 SMA > 200 SMA
+    mode: history
+    signal: bullish
+    weight: 2
+    conditions:
+      - {field: close, op: ">", ref: sma_20}
+      - {field: sma_20, op: ">", ref: sma_50}
+      - {field: sma_50, op: ">", ref: sma_200}
+
+  - name: Below 200 SMA
+    description: Price trading under its 200-day SMA (long-term weakness)
+    mode: history
+    signal: bearish
+    weight: 1
+    conditions:
+      - {field: close, op: "<", ref: sma_200}
+
+  - name: Volume Spike
+    description: Volume at least 2× the 20-day average
+    mode: history
+    signal: neutral
+    weight: 1
+    conditions:
+      - {field: volume_ratio, op: ">=", value: 2}
+
+  # ---------- Fundamental (snapshot mode, or history files that include these columns) ----------
+  - name: Value Pick
+    description: PE under 20 with PB under 3
+    mode: any
+    signal: bullish
+    weight: 2
+    conditions:
+      - {field: pe, op: ">", value: 0}
+      - {field: pe, op: "<", value: 20}
+      - {field: pb, op: "<", value: 3}
+
+  - name: Quality Compounder
+    description: ROE above 15% with low debt
+    mode: any
+    signal: bullish
+    weight: 3
+    conditions:
+      - {field: roe, op: ">", value: 15}
+      - {field: debt_to_equity, op: "<", value: 0.5}
+
+  - name: High Debt
+    description: Debt-to-equity above 2
+    mode: any
+    signal: bearish
+    weight: 2
+    conditions:
+      - {field: debt_to_equity, op: ">", value: 2}
+
+  - name: Dividend Yielder
+    description: Dividend yield above 3%
+    mode: any
+    signal: bullish
+    weight: 1
+    conditions:
+      - {field: dividend_yield, op: ">", value: 3}

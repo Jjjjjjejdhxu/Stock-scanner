@@ -1,0 +1,182 @@
+"""Stock Scanner — Streamlit UI.
+
+Run locally:  streamlit run app.py
+"""
+from __future__ import annotations
+
+import io
+from pathlib import Path
+
+import pandas as pd
+import plotly.graph_objects as go
+import streamlit as st
+from plotly.subplots import make_subplots
+
+from scanner import load_file, load_scans, run_scans
+from scanner.indicators import add_indicators
+
+ROOT = Path(__file__).parent
+SCANS_PATH = ROOT / "config" / "scans.yaml"
+
+st.set_page_config(page_title="Stock Scanner", page_icon="📈", layout="wide")
+
+
+# ---------- helpers ----------
+@st.cache_data(show_spinner=False)
+def _load(file_bytes: bytes, filename: str, sheet):
+    return load_file(io.BytesIO(file_bytes), filename=filename, sheet=sheet)
+
+
+def _excel_bytes(sheets: dict) -> bytes:
+    buf = io.BytesIO()
+    with pd.ExcelWriter(buf, engine="openpyxl") as xw:
+        for name, df in sheets.items():
+            df.to_excel(xw, sheet_name=name[:31], index=False)
+    return buf.getvalue()
+
+
+def _price_chart(hist: pd.DataFrame, symbol: str) -> go.Figure:
+    g = add_indicators(hist[hist["symbol"] == symbol].sort_values("date"))
+    fig = make_subplots(rows=3, cols=1, shared_xaxes=True, row_heights=[0.6, 0.2, 0.2],
+                        vertical_spacing=0.03)
+    if {"open", "high", "low"}.issubset(g.columns):
+        fig.add_trace(go.Candlestick(x=g["date"], open=g["open"], high=g["high"], low=g["low"],
+                                     close=g["close"], name="Price"), row=1, col=1)
+    else:
+        fig.add_trace(go.Scatter(x=g["date"], y=g["close"], name="Close"), row=1, col=1)
+    for n in (20, 50, 200):
+        fig.add_trace(go.Scatter(x=g["date"], y=g[f"sma_{n}"], name=f"SMA {n}",
+                                 line=dict(width=1)), row=1, col=1)
+    if "volume" in g:
+        fig.add_trace(go.Bar(x=g["date"], y=g["volume"], name="Volume", marker_color="#888"),
+                      row=2, col=1)
+    fig.add_trace(go.Scatter(x=g["date"], y=g["rsi_14"], name="RSI 14"), row=3, col=1)
+    for lvl in (30, 70):
+        fig.add_hline(y=lvl, line_dash="dot", line_color="gray", row=3, col=1)
+    fig.update_layout(height=650, xaxis_rangeslider_visible=False, margin=dict(t=30, b=10),
+                      legend=dict(orientation="h", y=1.05))
+    return fig
+
+
+# ---------- sidebar ----------
+st.sidebar.title("📈 Stock Scanner")
+uploaded = st.sidebar.file_uploader("Upload Excel / CSV", type=["xlsx", "xls", "csv"])
+
+sheet = 0
+if uploaded is not None and not uploaded.name.lower().endswith(".csv"):
+    sheets = pd.ExcelFile(io.BytesIO(uploaded.getvalue())).sheet_names
+    if len(sheets) > 1:
+        sheet = st.sidebar.selectbox("Sheet", sheets)
+
+try:
+    all_scans = load_scans(SCANS_PATH)
+except Exception as e:  # bad YAML should not kill the app
+    st.error(f"Could not read {SCANS_PATH.name}: {e}")
+    st.stop()
+
+# ---------- main ----------
+if uploaded is None:
+    st.title("Stock Scanner")
+    st.markdown(
+        """
+Upload an Excel or CSV file in the sidebar to start.
+
+**Supported layouts**
+- **Price history** — one row per stock per day: `Symbol, Date, Open, High, Low, Close, Volume`
+  → technical scans (RSI, moving averages, MACD, breakouts, volume spikes)
+- **Snapshot** — one row per stock: `Symbol, Close, PE, PB, ROE, Debt_to_Equity, ...`
+  → fundamental scans (value, quality, debt, dividends)
+
+Column names are matched flexibly (e.g. `Ticker`, `LTP`, `Vol` all work).
+Scan rules live in `config/scans.yaml`.
+"""
+    )
+    st.stop()
+
+try:
+    loaded = _load(uploaded.getvalue(), uploaded.name, sheet)
+except Exception as e:
+    st.error(f"Could not read file: {e}")
+    st.stop()
+
+applicable = [s for s in all_scans if s.applies_to(loaded.mode)]
+st.sidebar.markdown(f"**Detected:** `{loaded.mode}` · {loaded.df['symbol'].nunique()} symbols")
+chosen = st.sidebar.multiselect("Scans to run", [s.name for s in applicable],
+                                default=[s.name for s in applicable])
+scans = [s for s in applicable if s.name in chosen]
+
+if loaded.mode == "history" and "sector" not in loaded.df.columns:
+    sectors = []
+else:
+    sectors = sorted(loaded.df["sector"].dropna().unique()) if "sector" in loaded.df else []
+sector_filter = st.sidebar.multiselect("Sector filter", sectors) if sectors else []
+
+report = run_scans(loaded, scans)
+results = report.results
+if sector_filter and "sector" in results:
+    results = results[results["sector"].isin(sector_filter)]
+
+st.title("Scan Results")
+for w in loaded.warnings + report.notes:
+    st.warning(w)
+if report.skipped:
+    with st.expander(f"⚠️ {len(report.skipped)} scan(s) skipped — required columns missing"):
+        for name, cols in report.skipped.items():
+            st.write(f"- **{name}**: needs {', '.join(cols)}")
+
+c1, c2, c3, c4 = st.columns(4)
+c1.metric("Symbols", len(results))
+c2.metric("Bullish bias", int((results["bias"] == "Bullish").sum()))
+c3.metric("Bearish bias", int((results["bias"] == "Bearish").sum()))
+c4.metric("Scans run", len(report.hits))
+
+tab_rank, tab_scan, tab_chart, tab_data = st.tabs(["🏆 Ranking", "🔍 By Scan", "📊 Chart", "🗂 Data"])
+
+with tab_rank:
+    only_hits = st.toggle("Only show stocks with at least one match", value=True)
+    view = results[results["matches"] > 0] if only_hits else results
+    st.dataframe(
+        view, use_container_width=True, hide_index=True,
+        column_config={
+            "score": st.column_config.NumberColumn("Score", format="%.1f"),
+            "change_pct": st.column_config.NumberColumn("Chg %", format="%.2f"),
+            "rsi_14": st.column_config.NumberColumn("RSI", format="%.1f"),
+            "volume_ratio": st.column_config.NumberColumn("Vol × avg", format="%.2f"),
+            "pct_from_52w_high": st.column_config.NumberColumn("% from 52W high", format="%.1f"),
+            "return_1m_pct": st.column_config.NumberColumn("1M %", format="%.1f"),
+            "close": st.column_config.NumberColumn("Close", format="%.2f"),
+        },
+    )
+
+with tab_scan:
+    scan_lookup = {s.name: s for s in scans}
+    for name, syms in report.hits.items():
+        s = scan_lookup[name]
+        icon = {"bullish": "🟢", "bearish": "🔴"}.get(s.signal, "⚪")
+        with st.expander(f"{icon} {name} — {len(syms)} match(es)", expanded=bool(syms)):
+            st.caption(s.description + "  \n" + " **AND** ".join(c.describe() for c in s.conditions)
+                       if s.logic == "all" else " **OR** ".join(c.describe() for c in s.conditions))
+            st.write(", ".join(syms) if syms else "_No matches_")
+
+with tab_chart:
+    if loaded.mode != "history":
+        st.info("Charts need price-history data (Symbol + Date + Close).")
+    else:
+        default = results.loc[results["matches"] > 0, "symbol"].tolist() or results["symbol"].tolist()
+        sym = st.selectbox("Symbol", default + [s for s in results["symbol"] if s not in default])
+        st.plotly_chart(_price_chart(loaded.df, sym), use_container_width=True)
+
+with tab_data:
+    st.caption("All computed metrics (latest bar per symbol).")
+    st.dataframe(report.metrics, use_container_width=True, hide_index=True)
+    with st.expander("Column mapping applied"):
+        st.json(loaded.renamed or {"(none)": "all columns already canonical"})
+
+hits_long = pd.DataFrame([(n, s) for n, syms in report.hits.items() for s in syms],
+                         columns=["scan", "symbol"])
+st.sidebar.download_button(
+    "⬇️ Download results (Excel)",
+    _excel_bytes({"Ranking": results, "Scan Hits": hits_long, "Metrics": report.metrics}),
+    file_name="scan_results.xlsx",
+    mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+)
