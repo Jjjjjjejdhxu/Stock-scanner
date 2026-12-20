@@ -12,6 +12,8 @@
 # Tunable inputs (also editable in the app sidebar). Reference in conditions as "$name".
 params:
   collision_threshold: 0.30   # Pine: input.float(0.30, "EMA Collision Gap (%)")
+  min_relative_volume: null   # default Min in the sidebar, e.g. 2   (null = no limit)
+  max_relative_volume: null   # default Max in the sidebar, e.g. 50  (null = no limit)
 
 scans:
   # ---------- EMA Collision Scanner (port of the Pine v6 script) ----------

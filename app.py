@@ -13,6 +13,7 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 from scanner import load_config, load_file, run_scans
+from scanner.filters import SHOW_OPTIONS, apply_ema_filters
 from scanner.indicators import add_indicators, avg_volume_columns, default_rvol_baseline
 
 ROOT = Path(__file__).parent
@@ -97,11 +98,11 @@ Upload an Excel or CSV file in the sidebar to start.
 | **Close** | ✅ | Latest close / LTP |
 | **EMA 10, EMA 20, EMA 25** | ✅ | Daily EMAs of close for the same day |
 | **Change %** | for "Today's change" | Or give **Prev Close** and it is calculated |
-| **Volume + Avg Volume** | for "Relative Volume" | 20-day preferred; 10/30/60/90-day also work (choose in sidebar) |
+| **Relative Volume, 1 day** | for "Relative Volume" | Used as-is (recommended). Fallback: Volume + Avg Volume column |
 | Sector | optional | Enables the sector filter |
 
 **TradingView Stock Screener export works as-is** — add columns *EMA (10, 20, 25)*,
-*Price change % 1D*, *Volume 1D*, *Average volume* and export.
+*Price change % 1D*, *Relative Volume 1D* and export (after market close).
 Rows with a missing EMA are shown as blank signals rather than guessed.
 """
     )
@@ -137,7 +138,10 @@ st.sidebar.markdown(f"**Detected:** `{loaded.mode}` · {loaded.df['symbol'].nuni
 params["collision_threshold"] = st.sidebar.number_input(
     "EMA Collision Gap (%)", min_value=0.0, value=float(params.get("collision_threshold", 0.30)),
     step=0.05, format="%.2f")
-rvol_cols = avg_volume_columns(loaded.df) if loaded.mode == "snapshot" else []
+rvol_supplied = loaded.mode == "snapshot" and "relative_volume" in loaded.df.columns
+rvol_cols = avg_volume_columns(loaded.df) if loaded.mode == "snapshot" and not rvol_supplied else []
+if rvol_supplied:
+    st.sidebar.caption("✅ Relative volume taken from your file's Relative Volume column.")
 if rvol_cols:
     default_base = default_rvol_baseline(loaded.df)
     params["rvol_baseline"] = st.sidebar.selectbox(
@@ -148,6 +152,20 @@ if rvol_cols:
     if params["rvol_baseline"] != "avg_volume_20":
         st.sidebar.caption("ℹ️ Pine uses 20 days; using "
                            f"{params['rvol_baseline'].rsplit('_', 1)[1]} days from your file.")
+def _opt(v):
+    return None if v in (None, "") else float(v)
+
+
+st.sidebar.markdown("**Relative volume filter**")
+rv1, rv2 = st.sidebar.columns(2)
+min_rv = rv1.number_input("Min", value=_opt(params.get("min_relative_volume")), min_value=0.0,
+                          step=0.5, format="%.2f", placeholder="no min", key="min_rv")
+max_rv = rv2.number_input("Max", value=_opt(params.get("max_relative_volume")), min_value=0.0,
+                          step=0.5, format="%.2f", placeholder="no max", key="max_rv")
+if min_rv is not None and max_rv is not None and min_rv > max_rv:
+    st.sidebar.error("Min relative volume is greater than Max — nothing will match.")
+st.sidebar.caption("Leave blank for no limit. Stocks without a relative-volume value are hidden "
+                   "when a limit is set.")
 chosen = st.sidebar.multiselect("Scans to run", [s.name for s in applicable],
                                 default=[s.name for s in applicable if s.enabled])
 scans = [s for s in applicable if s.name in chosen]
@@ -194,30 +212,27 @@ with tab_ema:
         if sector_filter and "sector" in ema_view:
             ema_view = ema_view[ema_view["sector"].isin(sector_filter)]
 
-        f1, f2, f3 = st.columns(3)
-        mode_sel = f1.radio("Show", ["Collision + Above cluster", "Collision only", "All stocks"],
-                            horizontal=False)
+        f1, f2 = st.columns([2, 1])
+        mode_sel = f1.radio("Show", SHOW_OPTIONS, horizontal=True)
         min_chg = f2.number_input("Min today's change %", value=None, step=0.5, format="%.2f",
                                   placeholder="no filter")
-        min_rv = f3.number_input("Min relative volume", value=None, min_value=0.0, step=0.1,
-                                 format="%.2f", placeholder="no filter")
-        if mode_sel == "Collision + Above cluster":
-            ema_view = ema_view[(ema_view["collision"] == 1) & (ema_view["price_above_cluster"] == 1)]
-        elif mode_sel == "Collision only":
-            ema_view = ema_view[ema_view["collision"] == 1]
-        if min_chg is not None:
-            ema_view = ema_view[ema_view["change_pct"] >= min_chg]
-        if min_rv is not None and "relative_volume" in ema_view:
-            ema_view = ema_view[ema_view["relative_volume"] >= min_rv]
+        ema_view = apply_ema_filters(ema_view, mode_sel, min_chg, min_rv, max_rv)
 
         sort_cols = [c for c in ("collision", "price_above_cluster", "relative_volume") if c in ema_view]
         ema_view = ema_view.sort_values(sort_cols, ascending=False, na_position="last")
         rv_note = ""
-        if params.get("rvol_baseline"):
+        if rvol_supplied:
+            rv_note = " · relative volume from file"
+        elif params.get("rvol_baseline"):
             rv_note = f" · relative volume vs {params['rvol_baseline'].rsplit('_', 1)[1]}-day avg"
         elif loaded.mode == "history":
             rv_note = " · relative volume vs 20-day avg"
-        st.caption(f"{len(ema_view)} stock(s) · gap ≤ {params['collision_threshold']:.2f}%{rv_note}")
+        rv_range = ""
+        if min_rv is not None or max_rv is not None:
+            rv_range = (f" · rel vol {'≥ %.2f' % min_rv if min_rv is not None else ''}"
+                        f"{' and ' if min_rv is not None and max_rv is not None else ''}"
+                        f"{'≤ %.2f' % max_rv if max_rv is not None else ''}")
+        st.caption(f"{len(ema_view)} stock(s) · gap ≤ {params['collision_threshold']:.2f}%{rv_range}{rv_note}")
         st.dataframe(
             ema_view, width="stretch", hide_index=True,
             column_config={

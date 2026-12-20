@@ -78,13 +78,15 @@ def add_snapshot_ema_collision(df: pd.DataFrame, threshold: float = 0.30,
     """Same Pine logic, but using EMA10/20/25 values supplied in the file (one row per stock).
 
     change_pct      : supplied column, else computed from prev_close
-    relative_volume : volume / chosen avg-volume column (default 20-day, else shortest);
-                      a supplied relative_volume column is used only if no avg-volume column exists
+    relative_volume : supplied column (e.g. TradingView "Relative Volume, 1 day") always wins;
+                      otherwise volume / chosen avg-volume column (default 20-day, else shortest)
     """
     g = df.copy()
     _collision_core(g, threshold)
     if "change_pct" not in g and "prev_close" in g:
         g["change_pct"] = (g["close"] / g["prev_close"].where(g["prev_close"] > 0) - 1) * 100
+    if "relative_volume" in g:
+        return g
     base = rvol_baseline if rvol_baseline in g.columns else default_rvol_baseline(g)
     if base and "volume" in g:
         g["relative_volume"] = (g["volume"] / g[base]).where(g[base] > 0)
