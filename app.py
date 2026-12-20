@@ -229,20 +229,15 @@ with tab_ema:
                                       help="TradingView watchlists accept 'NSE:NFL,NSE:CEMPRO'")
             cp1.markdown(f"**📋 Copy tickers ({len(ema_view)})** — click the copy icon at the right of the box")
             st.code(tickers_csv(ema_view, "NSE:" if nse_prefix else ""), language=None, wrap_lines=True)
+        display_cols = [c for c in ("symbol", "description", "change_pct", "relative_volume")
+                        if c in ema_view.columns]
         st.dataframe(
-            ema_view, width="stretch", hide_index=True,
+            ema_view[display_cols], width="stretch", hide_index=True,
             column_config={
+                "symbol": st.column_config.TextColumn("Symbol"),
                 "description": st.column_config.TextColumn("Company"),
-                "date": st.column_config.DateColumn("Date"),
-                "close": st.column_config.NumberColumn("Close", format="%.2f"),
-                "collision": st.column_config.NumberColumn("Collision Signal", format="%d"),
-                "price_above_cluster": st.column_config.NumberColumn("Price Above EMA Cluster", format="%d"),
                 "change_pct": st.column_config.NumberColumn("Today's Change %", format="%.2f"),
                 "relative_volume": st.column_config.NumberColumn("Relative Volume", format="%.2f"),
-                "ema_spread_pct": st.column_config.NumberColumn("EMA Spread %", format="%.3f"),
-                "ema_10": st.column_config.NumberColumn("EMA 10", format="%.2f"),
-                "ema_20": st.column_config.NumberColumn("EMA 20", format="%.2f"),
-                "ema_25": st.column_config.NumberColumn("EMA 25", format="%.2f"),
             },
         )
 
