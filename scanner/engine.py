@@ -27,7 +27,9 @@ def build_metrics(loaded: LoadResult, params: Optional[dict] = None) -> pd.DataF
     if loaded.mode == "history":
         return latest_with_prev(loaded.df, params)
     if has_supplied_emas(loaded.df):
-        return add_snapshot_ema_collision(loaded.df, float((params or {}).get("collision_threshold", 0.30)))
+        params = params or {}
+        return add_snapshot_ema_collision(loaded.df, float(params.get("collision_threshold", 0.30)),
+                                          params.get("rvol_baseline"))
     return loaded.df.copy()
 
 

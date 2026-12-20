@@ -45,6 +45,22 @@ COLUMN_ALIASES = {
 }
 
 
+# TradingView screener export headers, after _norm():
+#   "Exponential moving average, 10, 1 day" -> exponential_moving_average_10_1_day -> ema_10
+#   "Average volume, 10 days"               -> average_volume_10_days              -> avg_volume_10
+#   "Price change %, 1 day"                 -> price_change_pct_1_day              -> change_pct
+PATTERN_ALIASES = [
+    (re.compile(r"^(?:exponential_moving_average|ema)_(\d+)(?:_1_?d(?:ay)?)?$"), "ema_{0}"),
+    (re.compile(r"^(?:simple_moving_average|sma)_(\d+)(?:_1_?d(?:ay)?)?$"), "sma_{0}"),
+    (re.compile(r"^(?:average_volume|avg_volume|avg_vol|volume_sma|sma_volume)_(\d+)(?:_?d(?:ays?)?)?$"),
+     "avg_volume_{0}"),
+    (re.compile(r"^(?:price_)?change_pct_1_?d(?:ay)?$"), "change_pct"),
+    (re.compile(r"^volume_1_?d(?:ay)?$"), "volume"),
+    (re.compile(r"^price_1_?d(?:ay)?$"), "close"),
+    (re.compile(r"^relative_volume(?:_1_?d(?:ay)?)?$"), "relative_volume"),
+]
+
+
 @dataclass
 class LoadResult:
     df: pd.DataFrame
@@ -69,7 +85,14 @@ def normalise_columns(df: pd.DataFrame) -> tuple:
     renamed, new_cols, used = {}, [], set()
     for col in df.columns:
         n = _norm(col)
-        target = lookup.get(n, n)
+        target = lookup.get(n)
+        if target is None:
+            target = n
+            for pat, fmt in PATTERN_ALIASES:
+                m = pat.match(n)
+                if m:
+                    target = fmt.format(*m.groups())
+                    break
         if target in used:  # avoid duplicate canonical names
             target = n
         used.add(target)

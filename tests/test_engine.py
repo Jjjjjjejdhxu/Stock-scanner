@@ -202,3 +202,26 @@ def test_snapshot_1200_stocks_fast():
     assert elapsed < 5, elapsed
     print(f"\n1200-stock scan incl. Excel read: {elapsed:.2f}s, "
           f"{len(rep.hits['EMA Collision + Price Above Cluster'])} setups")
+
+
+def test_tradingview_screener_export_headers_and_rvol_baseline():
+    df = pd.DataFrame({
+        "Symbol": ["AAA", "BBB"], "Description": ["Aaa Ltd", "Bbb Ltd"], "Price": [101.0, 90.0],
+        "Price - Currency": ["INR", "INR"],
+        "Exponential moving average, 10, 1 day": [100.2, 95.0],
+        "Exponential moving average, 20, 1 day": [100.1, 97.0],
+        "Exponential moving average, 25, 1 day": [100.0, 99.0],
+        "Price change %, 1 day": [2.0, -1.0], "Volume, 1 day": [3000, 1000],
+        "Average volume, 10 days": [1000, 500], "Average volume, 30 days": [1500, 2000],
+        "Sector": ["Finance", "Technology services"],
+    })
+    rep = _scan_snapshot(df)
+    m = rep.metrics.set_index("symbol")
+    assert m.loc["AAA", "relative_volume"] == pytest.approx(3.0)      # default: shortest (10d)
+    assert rep.hits["EMA Collision + Price Above Cluster"] == ["AAA"]
+    assert m.loc["AAA", "change_pct"] == 2.0 and m.loc["AAA", "description"] == "Aaa Ltd"
+    from scanner import load_config
+    scans, params = load_config("config/scans.yaml")
+    params["rvol_baseline"] = "avg_volume_30"
+    m30 = run_scans(load_file(_xlsx(df), filename="x.xlsx"), scans, params).metrics.set_index("symbol")
+    assert m30.loc["AAA", "relative_volume"] == pytest.approx(2.0)

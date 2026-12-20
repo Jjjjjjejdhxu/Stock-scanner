@@ -13,7 +13,7 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 from scanner import load_config, load_file, run_scans
-from scanner.indicators import add_indicators
+from scanner.indicators import add_indicators, avg_volume_columns, default_rvol_baseline
 
 ROOT = Path(__file__).parent
 SCANS_PATH = ROOT / "config" / "scans.yaml"
@@ -97,9 +97,11 @@ Upload an Excel or CSV file in the sidebar to start.
 | **Close** | ✅ | Latest close / LTP |
 | **EMA 10, EMA 20, EMA 25** | ✅ | Daily EMAs of close for the same day |
 | **Change %** | for "Today's change" | Or give **Prev Close** and it is calculated |
-| **Volume + Avg Volume 20** | for "Relative Volume" | Or give a **Relative Volume** column directly |
+| **Volume + Avg Volume** | for "Relative Volume" | 20-day preferred; 10/30/60/90-day also work (choose in sidebar) |
 | Sector | optional | Enables the sector filter |
 
+**TradingView Stock Screener export works as-is** — add columns *EMA (10, 20, 25)*,
+*Price change % 1D*, *Volume 1D*, *Average volume* and export.
 Rows with a missing EMA are shown as blank signals rather than guessed.
 """
     )
@@ -135,6 +137,17 @@ st.sidebar.markdown(f"**Detected:** `{loaded.mode}` · {loaded.df['symbol'].nuni
 params["collision_threshold"] = st.sidebar.number_input(
     "EMA Collision Gap (%)", min_value=0.0, value=float(params.get("collision_threshold", 0.30)),
     step=0.05, format="%.2f")
+rvol_cols = avg_volume_columns(loaded.df) if loaded.mode == "snapshot" else []
+if rvol_cols:
+    default_base = default_rvol_baseline(loaded.df)
+    params["rvol_baseline"] = st.sidebar.selectbox(
+        "Relative volume baseline", rvol_cols, index=rvol_cols.index(default_base),
+        format_func=lambda c: f"Avg volume {c.rsplit('_', 1)[1]} days",
+        help="Pine script uses a 20-day average. If your file has no 20-day column, the closest "
+             "available period is used — values will differ slightly from TradingView's plot.")
+    if params["rvol_baseline"] != "avg_volume_20":
+        st.sidebar.caption("ℹ️ Pine uses 20 days; using "
+                           f"{params['rvol_baseline'].rsplit('_', 1)[1]} days from your file.")
 chosen = st.sidebar.multiselect("Scans to run", [s.name for s in applicable],
                                 default=[s.name for s in applicable if s.enabled])
 scans = [s for s in applicable if s.name in chosen]
@@ -173,7 +186,7 @@ with tab_ema:
                 "or price history (Symbol, Date, Close, Volume). Download the template from the start page.")
     else:
         m = report.metrics
-        cols = ["symbol", "date", "close", "collision", "price_above_cluster", "change_pct",
+        cols = ["symbol", "description", "date", "close", "collision", "price_above_cluster", "change_pct",
                 "relative_volume", "ema_spread_pct", "ema_10", "ema_20", "ema_25"]
         if "sector" in m:
             cols.append("sector")
@@ -199,11 +212,16 @@ with tab_ema:
 
         sort_cols = [c for c in ("collision", "price_above_cluster", "relative_volume") if c in ema_view]
         ema_view = ema_view.sort_values(sort_cols, ascending=False, na_position="last")
-        st.caption(f"{len(ema_view)} stock(s) · gap ≤ {params['collision_threshold']:.2f}% · "
-                   "latest bar per symbol")
+        rv_note = ""
+        if params.get("rvol_baseline"):
+            rv_note = f" · relative volume vs {params['rvol_baseline'].rsplit('_', 1)[1]}-day avg"
+        elif loaded.mode == "history":
+            rv_note = " · relative volume vs 20-day avg"
+        st.caption(f"{len(ema_view)} stock(s) · gap ≤ {params['collision_threshold']:.2f}%{rv_note}")
         st.dataframe(
             ema_view, width="stretch", hide_index=True,
             column_config={
+                "description": st.column_config.TextColumn("Company"),
                 "date": st.column_config.DateColumn("Date"),
                 "close": st.column_config.NumberColumn("Close", format="%.2f"),
                 "collision": st.column_config.NumberColumn("Collision Signal", format="%d"),

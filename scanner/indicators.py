@@ -1,7 +1,8 @@
 """Technical indicators implemented in plain pandas (no TA-Lib dependency)."""
 from __future__ import annotations
 
-from typing import Optional
+import re
+from typing import List, Optional
 
 import numpy as np
 import pandas as pd
@@ -58,18 +59,35 @@ def has_supplied_emas(df: pd.DataFrame) -> bool:
     return all(c in df.columns for c in SNAPSHOT_EMA_COLS) and "close" in df.columns
 
 
-def add_snapshot_ema_collision(df: pd.DataFrame, threshold: float = 0.30) -> pd.DataFrame:
+def avg_volume_columns(df: pd.DataFrame) -> List[str]:
+    """Supplied average-volume columns, sorted by period: ['avg_volume_10', 'avg_volume_30', ...]."""
+    cols = [c for c in df.columns if re.fullmatch(r"avg_volume_\d+", str(c))]
+    return sorted(cols, key=lambda c: int(c.rsplit("_", 1)[1]))
+
+
+def default_rvol_baseline(df: pd.DataFrame) -> Optional[str]:
+    """Prefer the Pine script's 20-day average; else the shortest available period."""
+    cols = avg_volume_columns(df)
+    if "avg_volume_20" in cols:
+        return "avg_volume_20"
+    return cols[0] if cols else None
+
+
+def add_snapshot_ema_collision(df: pd.DataFrame, threshold: float = 0.30,
+                               rvol_baseline: Optional[str] = None) -> pd.DataFrame:
     """Same Pine logic, but using EMA10/20/25 values supplied in the file (one row per stock).
 
     change_pct      : supplied column, else computed from prev_close
-    relative_volume : supplied column, else volume / avg_volume_20
+    relative_volume : volume / chosen avg-volume column (default 20-day, else shortest);
+                      a supplied relative_volume column is used only if no avg-volume column exists
     """
     g = df.copy()
     _collision_core(g, threshold)
     if "change_pct" not in g and "prev_close" in g:
         g["change_pct"] = (g["close"] / g["prev_close"].where(g["prev_close"] > 0) - 1) * 100
-    if "relative_volume" not in g and {"volume", "avg_volume_20"}.issubset(g.columns):
-        g["relative_volume"] = (g["volume"] / g["avg_volume_20"]).where(g["avg_volume_20"] > 0)
+    base = rvol_baseline if rvol_baseline in g.columns else default_rvol_baseline(g)
+    if base and "volume" in g:
+        g["relative_volume"] = (g["volume"] / g[base]).where(g[base] > 0)
     return g
 
 
