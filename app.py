@@ -12,7 +12,7 @@ import plotly.graph_objects as go
 import streamlit as st
 from plotly.subplots import make_subplots
 
-from scanner import load_file, load_scans, run_scans
+from scanner import load_config, load_file, run_scans
 from scanner.indicators import add_indicators
 
 ROOT = Path(__file__).parent
@@ -35,8 +35,8 @@ def _excel_bytes(sheets: dict) -> bytes:
     return buf.getvalue()
 
 
-def _price_chart(hist: pd.DataFrame, symbol: str) -> go.Figure:
-    g = add_indicators(hist[hist["symbol"] == symbol].sort_values("date"))
+def _price_chart(hist: pd.DataFrame, symbol: str, params: dict) -> go.Figure:
+    g = add_indicators(hist[hist["symbol"] == symbol].sort_values("date"), params)
     fig = make_subplots(rows=3, cols=1, shared_xaxes=True, row_heights=[0.6, 0.2, 0.2],
                         vertical_spacing=0.03)
     if {"open", "high", "low"}.issubset(g.columns):
@@ -44,9 +44,11 @@ def _price_chart(hist: pd.DataFrame, symbol: str) -> go.Figure:
                                      close=g["close"], name="Price"), row=1, col=1)
     else:
         fig.add_trace(go.Scatter(x=g["date"], y=g["close"], name="Close"), row=1, col=1)
-    for n in (20, 50, 200):
-        fig.add_trace(go.Scatter(x=g["date"], y=g[f"sma_{n}"], name=f"SMA {n}",
+    for n in (10, 20, 25):
+        fig.add_trace(go.Scatter(x=g["date"], y=g[f"ema_{n}"], name=f"EMA {n}",
                                  line=dict(width=1)), row=1, col=1)
+    fig.add_trace(go.Scatter(x=g["date"], y=g["sma_200"], name="SMA 200",
+                             line=dict(width=1, dash="dot")), row=1, col=1)
     if "volume" in g:
         fig.add_trace(go.Bar(x=g["date"], y=g["volume"], name="Volume", marker_color="#888"),
                       row=2, col=1)
@@ -69,7 +71,7 @@ if uploaded is not None and not uploaded.name.lower().endswith(".csv"):
         sheet = st.sidebar.selectbox("Sheet", sheets)
 
 try:
-    all_scans = load_scans(SCANS_PATH)
+    all_scans, params = load_config(SCANS_PATH)
 except Exception as e:  # bad YAML should not kill the app
     st.error(f"Could not read {SCANS_PATH.name}: {e}")
     st.stop()
@@ -80,6 +82,9 @@ if uploaded is None:
     st.markdown(
         """
 Upload an Excel or CSV file in the sidebar to start.
+
+**🎯 EMA Collision Scanner** (port of your Pine script) needs price history with at least
+`Symbol, Date, Close, Volume` — ideally 200+ trading days per stock.
 
 **Supported layouts**
 - **Price history** — one row per stock per day: `Symbol, Date, Open, High, Low, Close, Volume`
@@ -101,8 +106,11 @@ except Exception as e:
 
 applicable = [s for s in all_scans if s.applies_to(loaded.mode)]
 st.sidebar.markdown(f"**Detected:** `{loaded.mode}` · {loaded.df['symbol'].nunique()} symbols")
+params["collision_threshold"] = st.sidebar.number_input(
+    "EMA Collision Gap (%)", min_value=0.0, value=float(params.get("collision_threshold", 0.30)),
+    step=0.05, format="%.2f")
 chosen = st.sidebar.multiselect("Scans to run", [s.name for s in applicable],
-                                default=[s.name for s in applicable])
+                                default=[s.name for s in applicable if s.enabled])
 scans = [s for s in applicable if s.name in chosen]
 
 if loaded.mode == "history" and "sector" not in loaded.df.columns:
@@ -111,7 +119,7 @@ else:
     sectors = sorted(loaded.df["sector"].dropna().unique()) if "sector" in loaded.df else []
 sector_filter = st.sidebar.multiselect("Sector filter", sectors) if sectors else []
 
-report = run_scans(loaded, scans)
+report = run_scans(loaded, scans, params)
 results = report.results
 if sector_filter and "sector" in results:
     results = results[results["sector"].isin(sector_filter)]
@@ -130,13 +138,63 @@ c2.metric("Bullish bias", int((results["bias"] == "Bullish").sum()))
 c3.metric("Bearish bias", int((results["bias"] == "Bearish").sum()))
 c4.metric("Scans run", len(report.hits))
 
-tab_rank, tab_scan, tab_chart, tab_data = st.tabs(["🏆 Ranking", "🔍 By Scan", "📊 Chart", "🗂 Data"])
+tab_ema, tab_rank, tab_scan, tab_chart, tab_data = st.tabs(
+    ["🎯 EMA Collision", "🏆 Ranking", "🔍 By Scan", "📊 Chart", "🗂 Data"])
+
+with tab_ema:
+    if loaded.mode != "history" or "ema_spread_pct" not in report.metrics:
+        st.info("EMA Collision needs price history: Symbol, Date, Close, Volume (one row per stock per day).")
+    else:
+        m = report.metrics
+        cols = ["symbol", "date", "close", "collision", "price_above_cluster", "change_pct",
+                "relative_volume", "ema_spread_pct", "ema_10", "ema_20", "ema_25"]
+        if "sector" in m:
+            cols.append("sector")
+        ema_view = m[[c for c in cols if c in m.columns]].copy()
+        if sector_filter and "sector" in ema_view:
+            ema_view = ema_view[ema_view["sector"].isin(sector_filter)]
+
+        f1, f2, f3 = st.columns(3)
+        mode_sel = f1.radio("Show", ["Collision + Above cluster", "Collision only", "All stocks"],
+                            horizontal=False)
+        min_chg = f2.number_input("Min today's change %", value=None, step=0.5, format="%.2f",
+                                  placeholder="no filter")
+        min_rv = f3.number_input("Min relative volume", value=None, min_value=0.0, step=0.1,
+                                 format="%.2f", placeholder="no filter")
+        if mode_sel == "Collision + Above cluster":
+            ema_view = ema_view[(ema_view["collision"] == 1) & (ema_view["price_above_cluster"] == 1)]
+        elif mode_sel == "Collision only":
+            ema_view = ema_view[ema_view["collision"] == 1]
+        if min_chg is not None:
+            ema_view = ema_view[ema_view["change_pct"] >= min_chg]
+        if min_rv is not None and "relative_volume" in ema_view:
+            ema_view = ema_view[ema_view["relative_volume"] >= min_rv]
+
+        sort_cols = [c for c in ("collision", "price_above_cluster", "relative_volume") if c in ema_view]
+        ema_view = ema_view.sort_values(sort_cols, ascending=False, na_position="last")
+        st.caption(f"{len(ema_view)} stock(s) · gap ≤ {params['collision_threshold']:.2f}% · "
+                   "latest bar per symbol")
+        st.dataframe(
+            ema_view, width="stretch", hide_index=True,
+            column_config={
+                "date": st.column_config.DateColumn("Date"),
+                "close": st.column_config.NumberColumn("Close", format="%.2f"),
+                "collision": st.column_config.NumberColumn("Collision Signal", format="%d"),
+                "price_above_cluster": st.column_config.NumberColumn("Price Above EMA Cluster", format="%d"),
+                "change_pct": st.column_config.NumberColumn("Today's Change %", format="%.2f"),
+                "relative_volume": st.column_config.NumberColumn("Relative Volume", format="%.2f"),
+                "ema_spread_pct": st.column_config.NumberColumn("EMA Spread %", format="%.3f"),
+                "ema_10": st.column_config.NumberColumn("EMA 10", format="%.2f"),
+                "ema_20": st.column_config.NumberColumn("EMA 20", format="%.2f"),
+                "ema_25": st.column_config.NumberColumn("EMA 25", format="%.2f"),
+            },
+        )
 
 with tab_rank:
     only_hits = st.toggle("Only show stocks with at least one match", value=True)
     view = results[results["matches"] > 0] if only_hits else results
     st.dataframe(
-        view, use_container_width=True, hide_index=True,
+        view, width="stretch", hide_index=True,
         column_config={
             "score": st.column_config.NumberColumn("Score", format="%.1f"),
             "change_pct": st.column_config.NumberColumn("Chg %", format="%.2f"),
@@ -154,8 +212,8 @@ with tab_scan:
         s = scan_lookup[name]
         icon = {"bullish": "🟢", "bearish": "🔴"}.get(s.signal, "⚪")
         with st.expander(f"{icon} {name} — {len(syms)} match(es)", expanded=bool(syms)):
-            st.caption(s.description + "  \n" + " **AND** ".join(c.describe() for c in s.conditions)
-                       if s.logic == "all" else " **OR** ".join(c.describe() for c in s.conditions))
+            joiner = " **AND** " if s.logic == "all" else " **OR** "
+            st.caption(s.description + "  \n" + joiner.join(c.describe(params) for c in s.conditions))
             st.write(", ".join(syms) if syms else "_No matches_")
 
 with tab_chart:
@@ -164,11 +222,11 @@ with tab_chart:
     else:
         default = results.loc[results["matches"] > 0, "symbol"].tolist() or results["symbol"].tolist()
         sym = st.selectbox("Symbol", default + [s for s in results["symbol"] if s not in default])
-        st.plotly_chart(_price_chart(loaded.df, sym), use_container_width=True)
+        st.plotly_chart(_price_chart(loaded.df, sym, params))
 
 with tab_data:
     st.caption("All computed metrics (latest bar per symbol).")
-    st.dataframe(report.metrics, use_container_width=True, hide_index=True)
+    st.dataframe(report.metrics, width="stretch", hide_index=True)
     with st.expander("Column mapping applied"):
         st.json(loaded.renamed or {"(none)": "all columns already canonical"})
 

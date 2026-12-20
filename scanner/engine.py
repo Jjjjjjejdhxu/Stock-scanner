@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from dataclasses import dataclass, field
-from typing import Dict, List
+from typing import Dict, List, Optional
 
 import pandas as pd
 
@@ -23,14 +23,14 @@ class ScanReport:
     notes: List[str] = field(default_factory=list)
 
 
-def build_metrics(loaded: LoadResult) -> pd.DataFrame:
+def build_metrics(loaded: LoadResult, params: Optional[dict] = None) -> pd.DataFrame:
     if loaded.mode == "history":
-        return latest_with_prev(loaded.df)
+        return latest_with_prev(loaded.df, params)
     return loaded.df.copy()
 
 
-def run_scans(loaded: LoadResult, scans: List[Scan]) -> ScanReport:
-    metrics = build_metrics(loaded)
+def run_scans(loaded: LoadResult, scans: List[Scan], params: Optional[dict] = None) -> ScanReport:
+    metrics = build_metrics(loaded, params)
     hits: Dict[str, List[str]] = {}
     skipped: Dict[str, List[str]] = {}
     matched_cols = {}
@@ -42,7 +42,7 @@ def run_scans(loaded: LoadResult, scans: List[Scan]) -> ScanReport:
         if missing:
             skipped[scan.name] = missing
             continue
-        mask = scan.evaluate(metrics)
+        mask = scan.evaluate(metrics, params)
         matched_cols[scan.name] = mask
         hits[scan.name] = metrics.loc[mask, "symbol"].tolist()
 
@@ -60,7 +60,8 @@ def run_scans(loaded: LoadResult, scans: List[Scan]) -> ScanReport:
     results["bias"] = pd.cut(results["score"], [-1e9, -0.5, 0.5, 1e9],
                              labels=["Bearish", "Neutral", "Bullish"]).astype(str)
 
-    key_cols = [c for c in ("close", "change_pct", "rsi_14", "volume_ratio", "pct_from_52w_high",
+    key_cols = [c for c in ("close", "change_pct", "relative_volume", "ema_spread_pct", "collision",
+                            "price_above_cluster", "rsi_14", "pct_from_52w_high",
                             "return_1m_pct", "pe", "roe", "debt_to_equity", "market_cap", "sector")
                 if c in metrics.columns]
     results = pd.concat([results, metrics[key_cols]], axis=1)

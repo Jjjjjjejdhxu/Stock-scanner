@@ -75,3 +75,69 @@ def test_rsi_bounds():
 def test_bad_op_rejected():
     with pytest.raises(ValueError):
         parse_scans([{"name": "bad", "conditions": [{"field": "close", "op": "~", "value": 1}]}])
+
+
+# ---------- EMA Collision (Pine port) ----------
+def _pine_reference(close, volume, threshold=0.30):
+    """Bar-by-bar reimplementation of the Pine v6 script for cross-checking."""
+    def ema(src, n):
+        a, out, prev = 2 / (n + 1), [], None
+        for x in src:
+            prev = x if prev is None else a * x + (1 - a) * prev
+            out.append(prev)
+        return out
+    e10, e20, e25 = ema(close, 10), ema(close, 20), ema(close, 25)
+    i = len(close) - 1
+    hi, lo = max(e10[i], e20[i], e25[i]), min(e10[i], e20[i], e25[i])
+    spread = (hi - lo) / ((e10[i] + e20[i] + e25[i]) / 3) * 100
+    avg_vol = sum(volume[-20:]) / 20
+    return {
+        "spread": spread,
+        "collision": 1 if spread <= threshold else 0,
+        "above": 1 if close[i] >= hi else 0,
+        "change": (close[i] / close[i - 1] - 1) * 100,
+        "rvol": volume[i] / avg_vol if avg_vol > 0 else None,
+    }
+
+
+@pytest.mark.parametrize("seed", [1, 2, 3])
+def test_ema_collision_matches_pine_reference(seed):
+    rng = np.random.default_rng(seed)
+    n = 250
+    close = list(100 * np.exp(np.cumsum(rng.normal(0, 0.01, n))))
+    volume = list(rng.integers(1000, 5000, n).astype(float))
+    df = pd.DataFrame({"symbol": "S", "date": pd.bdate_range("2025-01-01", periods=n),
+                       "close": close, "volume": volume})
+    res = load_file(_xlsx(df), filename="x.xlsx")
+    for thr in (0.30, 1.0, 5.0):
+        m = run_scans(res, [], {"collision_threshold": thr}).metrics.iloc[0]
+        ref = _pine_reference(close, volume, thr)
+        assert m["ema_spread_pct"] == pytest.approx(ref["spread"], rel=1e-9)
+        assert m["collision"] == ref["collision"]
+        assert m["price_above_cluster"] == ref["above"]
+        assert m["change_pct"] == pytest.approx(ref["change"], rel=1e-9)
+        assert m["relative_volume"] == pytest.approx(ref["rvol"], rel=1e-9)
+
+
+def test_collision_scan_fires_on_flat_base_with_param():
+    n = 120
+    close = [500.0] * (n - 1) + [503.0]
+    df = pd.DataFrame({"symbol": "FLAT", "date": pd.bdate_range("2025-01-01", periods=n),
+                       "close": close, "volume": [1000] * n})
+    res = load_file(_xlsx(df), filename="x.xlsx")
+    from scanner import load_config
+    scans, params = load_config("config/scans.yaml")
+    rep = run_scans(res, [s for s in scans if s.enabled], params)
+    assert rep.hits["EMA Collision + Price Above Cluster"] == ["FLAT"]
+    assert rep.hits["EMA Collision"] == ["FLAT"]
+    # tighter gap than the actual spread -> no collision
+    rep2 = run_scans(res, [s for s in scans if s.enabled], {"collision_threshold": 0.01})
+    assert rep2.hits["EMA Collision"] == []
+
+
+def test_relative_volume_zero_average_is_nan():
+    n = 30
+    df = pd.DataFrame({"symbol": "Z", "date": pd.bdate_range("2025-01-01", periods=n),
+                       "close": np.linspace(10, 11, n), "volume": [0] * n})
+    m = run_scans(load_file(_xlsx(df), filename="x.xlsx"), []).metrics.iloc[0]
+    assert pd.isna(m["relative_volume"])

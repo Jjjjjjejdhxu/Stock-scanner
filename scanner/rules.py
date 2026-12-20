@@ -17,7 +17,7 @@ from __future__ import annotations
 import operator
 from dataclasses import dataclass, field
 from pathlib import Path
-from typing import List, Optional
+from typing import List, Optional, Union
 
 import pandas as pd
 import yaml
@@ -33,7 +33,7 @@ CROSS_OPS = {"crosses_above", "crosses_below"}
 class Condition:
     field: str
     op: str
-    value: Optional[float] = None
+    value: Optional[Union[float, str]] = None  # number or "$param_name"
     ref: Optional[str] = None
     mult: float = 1.0
 
@@ -45,27 +45,40 @@ class Condition:
             cols |= {f"{c}__prev" for c in list(cols)}
         return cols
 
-    def _rhs(self, df: pd.DataFrame, prev: bool = False):
+    def resolved_value(self, params: Optional[dict] = None) -> Optional[float]:
+        if isinstance(self.value, str) and self.value.startswith("$"):
+            key = self.value[1:]
+            if not params or key not in params:
+                raise KeyError(f"Parameter '{key}' is not defined")
+            return float(params[key])
+        return None if self.value is None else float(self.value)
+
+    def _rhs(self, df: pd.DataFrame, params: Optional[dict] = None, prev: bool = False):
         if self.ref:
             col = f"{self.ref}__prev" if prev else self.ref
             return df[col] * self.mult
-        return self.value * self.mult
+        return self.resolved_value(params) * self.mult
 
-    def evaluate(self, df: pd.DataFrame) -> pd.Series:
+    def evaluate(self, df: pd.DataFrame, params: Optional[dict] = None) -> pd.Series:
         lhs = df[self.field]
         if self.op in CROSS_OPS:
             lhs_prev = df[f"{self.field}__prev"]
-            rhs, rhs_prev = self._rhs(df), self._rhs(df, prev=True)
+            rhs, rhs_prev = self._rhs(df, params), self._rhs(df, params, prev=True)
             if self.op == "crosses_above":
                 res = (lhs > rhs) & (lhs_prev <= rhs_prev)
             else:
                 res = (lhs < rhs) & (lhs_prev >= rhs_prev)
         else:
-            res = OPS[self.op](lhs, self._rhs(df))
+            res = OPS[self.op](lhs, self._rhs(df, params))
         return res.fillna(False).astype(bool)
 
-    def describe(self) -> str:
-        rhs = self.ref if self.ref else f"{self.value:g}"
+    def describe(self, params: Optional[dict] = None) -> str:
+        if self.ref:
+            rhs = self.ref
+        elif isinstance(self.value, str):
+            rhs = f"{self.value[1:]} ({params[self.value[1:]]:g})" if params and self.value[1:] in params else self.value
+        else:
+            rhs = f"{self.value:g}"
         if self.mult != 1.0:
             rhs = f"{self.mult:g} × {rhs}"
         return f"{self.field} {self.op.replace('_', ' ')} {rhs}"
@@ -81,6 +94,7 @@ class Scan:
     weight: float = 1.0
     signal: str = "neutral"  # bullish | bearish | neutral
     tags: List[str] = field(default_factory=list)
+    enabled: bool = True  # selected by default in the UI
 
     def required_columns(self) -> set:
         cols = set()
@@ -94,8 +108,8 @@ class Scan:
     def missing_columns(self, df: pd.DataFrame) -> List[str]:
         return sorted(c for c in self.required_columns() if c not in df.columns)
 
-    def evaluate(self, df: pd.DataFrame) -> pd.Series:
-        results = [c.evaluate(df) for c in self.conditions]
+    def evaluate(self, df: pd.DataFrame, params: Optional[dict] = None) -> pd.Series:
+        results = [c.evaluate(df, params) for c in self.conditions]
         combined = results[0]
         for r in results[1:]:
             combined = (combined & r) if self.logic == "all" else (combined | r)
@@ -123,11 +137,17 @@ def parse_scans(data: list) -> List[Scan]:
             description=raw.get("description", ""), mode=raw.get("mode", "any"),
             logic=raw.get("logic", "all"), weight=float(raw.get("weight", 1)),
             signal=raw.get("signal", "neutral"), tags=raw.get("tags", []),
+            enabled=bool(raw.get("enabled", True)),
         ))
     return scans
 
 
-def load_scans(path: str | Path) -> List[Scan]:
+def load_config(path: Union[str, Path]) -> tuple:
+    """Return (scans, params) from a YAML config file."""
     with open(path, "r", encoding="utf-8") as f:
         data = yaml.safe_load(f) or {}
-    return parse_scans(data.get("scans", []))
+    return parse_scans(data.get("scans", [])), dict(data.get("params", {}) or {})
+
+
+def load_scans(path: Union[str, Path]) -> List[Scan]:
+    return load_config(path)[0]

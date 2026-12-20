@@ -1,6 +1,8 @@
 """Technical indicators implemented in plain pandas (no TA-Lib dependency)."""
 from __future__ import annotations
 
+from typing import Optional
+
 import numpy as np
 import pandas as pd
 
@@ -34,13 +36,39 @@ def atr(high: pd.Series, low: pd.Series, close: pd.Series, n: int = 14) -> pd.Se
     return tr.ewm(alpha=1 / n, adjust=False, min_periods=n).mean()
 
 
-def add_indicators(g: pd.DataFrame) -> pd.DataFrame:
+def add_ema_collision(g: pd.DataFrame, threshold: float = 0.30) -> pd.DataFrame:
+    """Port of the 'EMA Collision Scanner' Pine script (v6).
+
+    collision           = EMA10/20/25 spread <= threshold %  (1/0)
+    price_above_cluster = close >= highest of the three EMAs  (1/0)
+    change_pct          = (close / close[1] - 1) * 100
+    relative_volume     = volume / SMA(volume, 20)  (NaN if avg is 0)
+    """
+    c = g["close"]
+    e10, e20, e25 = g["ema_10"], g["ema_20"], g["ema_25"]
+    hi = pd.concat([e10, e20, e25], axis=1).max(axis=1, skipna=False)
+    lo = pd.concat([e10, e20, e25], axis=1).min(axis=1, skipna=False)
+    g["ema_cluster_high"] = hi
+    g["ema_cluster_low"] = lo
+    g["ema_spread_pct"] = (hi - lo) / ((e10 + e20 + e25) / 3) * 100
+    valid = g["ema_spread_pct"].notna()
+    g["collision"] = (g["ema_spread_pct"] <= threshold).astype(float).where(valid)
+    g["price_above_cluster"] = (c >= hi).astype(float).where(valid)
+    g["collision_setup"] = (g["collision"] * g["price_above_cluster"]).where(valid)
+    if "volume" in g:
+        avg = sma(g["volume"], 20)
+        g["relative_volume"] = (g["volume"] / avg).where(avg > 0)
+    return g
+
+
+def add_indicators(g: pd.DataFrame, params: Optional[dict] = None) -> pd.DataFrame:
     """Add indicator columns to a single symbol's history (sorted by date)."""
+    params = params or {}
     g = g.copy()
     c = g["close"]
     for n in (20, 50, 200):
         g[f"sma_{n}"] = sma(c, n)
-    for n in (9, 21):
+    for n in (9, 10, 20, 21, 25):
         g[f"ema_{n}"] = ema(c, n)
     g["rsi_14"] = rsi(c, 14)
     g["macd"], g["macd_signal"], g["macd_hist"] = macd(c)
@@ -61,17 +89,17 @@ def add_indicators(g: pd.DataFrame) -> pd.DataFrame:
         g["volume_ratio"] = g["volume"] / g["avg_volume_20"]
     if {"high", "low"}.issubset(g.columns):
         g["atr_14"] = atr(g["high"], g["low"], c, 14)
-    return g
+    return add_ema_collision(g, float(params.get("collision_threshold", 0.30)))
 
 
-def latest_with_prev(df: pd.DataFrame) -> pd.DataFrame:
+def latest_with_prev(df: pd.DataFrame, params: Optional[dict] = None) -> pd.DataFrame:
     """Compute indicators per symbol and return one row per symbol (latest bar).
 
     Previous-bar values are added with a ``__prev`` suffix so rules can detect crossovers.
     """
     rows = []
     for sym, g in df.groupby("symbol", sort=False):
-        g = add_indicators(g.sort_values("date"))
+        g = add_indicators(g.sort_values("date"), params)
         last = g.iloc[-1].copy()
         if len(g) > 1:
             prev = g.iloc[-2]

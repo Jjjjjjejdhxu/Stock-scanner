@@ -28,11 +28,14 @@ for sym, (_, start, drift) in SYMBOLS.items():
     close = start * np.exp(np.cumsum(rets))
     if sym == "ICICIBANK":  # force a breakout on the last bar
         close[-1] = close[-21:-1].max() * 1.03
+    if sym in ("ITC", "LT"):  # tight sideways base -> EMA10/20/25 collide; close just above cluster
+        close[-60:] = close[-61] * (1 + rng.normal(0, 0.0008, 60))
+        close[-1] = close[-2] * 1.006
     open_ = close * (1 + rng.normal(0, 0.005, len(dates)))
     high = np.maximum(open_, close) * (1 + np.abs(rng.normal(0, 0.006, len(dates))))
     low = np.minimum(open_, close) * (1 - np.abs(rng.normal(0, 0.006, len(dates))))
     vol = rng.integers(1_000_000, 5_000_000, len(dates)).astype(float)
-    if sym == "ICICIBANK":
+    if sym in ("ICICIBANK", "LT"):
         vol[-1] *= 3
     for d, o, h, l, c, v in zip(dates, open_, high, low, close, vol):
         rows.append([sym, d.date(), round(o, 2), round(h, 2), round(l, 2), round(c, 2), int(v)])

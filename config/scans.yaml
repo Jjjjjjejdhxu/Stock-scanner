@@ -8,9 +8,42 @@
 # Condition ops: <, <=, >, >=, ==, !=, crosses_above, crosses_below
 #   value: compare to a number   |  ref: compare to another column  |  mult: multiply the right side
 
+
+# Tunable inputs (also editable in the app sidebar). Reference in conditions as "$name".
+params:
+  collision_threshold: 0.30   # Pine: input.float(0.30, "EMA Collision Gap (%)")
+
 scans:
+  # ---------- EMA Collision Scanner (port of the Pine v6 script) ----------
+  - name: EMA Collision + Price Above Cluster
+    description: EMA10/20/25 within the collision gap AND close at/above the whole EMA cluster
+    mode: history
+    signal: bullish
+    weight: 5
+    conditions:
+      - {field: collision, op: "==", value: 1}
+      - {field: price_above_cluster, op: "==", value: 1}
+
+  - name: EMA Collision
+    description: Spread between EMA10/20/25 is <= the collision gap %
+    mode: history
+    signal: neutral
+    weight: 1
+    conditions:
+      - {field: ema_spread_pct, op: "<=", value: $collision_threshold}
+
+  - name: Price Above EMA Cluster
+    description: Close >= highest of EMA10/20/25
+    mode: history
+    signal: bullish
+    weight: 1
+    conditions:
+      - {field: price_above_cluster, op: "==", value: 1}
+
+  # ---------- Starter scans (disabled by default; tick them in the sidebar) ----------
   # ---------- Technical (history mode) ----------
   - name: Golden Cross
+    enabled: false
     description: 50-day SMA crossed above 200-day SMA on the latest bar
     mode: history
     signal: bullish
@@ -19,6 +52,7 @@ scans:
       - {field: sma_50, op: crosses_above, ref: sma_200}
 
   - name: Death Cross
+    enabled: false
     description: 50-day SMA crossed below 200-day SMA on the latest bar
     mode: history
     signal: bearish
@@ -27,6 +61,7 @@ scans:
       - {field: sma_50, op: crosses_below, ref: sma_200}
 
   - name: Oversold in Uptrend
+    enabled: false
     description: RSI below 35 while price is above the 200-day SMA (pullback buy)
     mode: history
     signal: bullish
@@ -36,6 +71,7 @@ scans:
       - {field: close, op: ">", ref: sma_200}
 
   - name: Overbought
+    enabled: false
     description: RSI above 70
     mode: history
     signal: bearish
@@ -44,6 +80,7 @@ scans:
       - {field: rsi_14, op: ">", value: 70}
 
   - name: 20-Day Breakout on Volume
+    enabled: false
     description: Close above prior 20-day high with volume ≥ 1.5× 20-day average
     mode: history
     signal: bullish
@@ -53,6 +90,7 @@ scans:
       - {field: volume_ratio, op: ">=", value: 1.5}
 
   - name: Near 52-Week High
+    enabled: false
     description: Within 5% of the 52-week high
     mode: history
     signal: bullish
@@ -61,6 +99,7 @@ scans:
       - {field: pct_from_52w_high, op: ">=", value: -5}
 
   - name: MACD Bullish Crossover
+    enabled: false
     description: MACD line crossed above signal line
     mode: history
     signal: bullish
@@ -69,6 +108,7 @@ scans:
       - {field: macd, op: crosses_above, ref: macd_signal}
 
   - name: MACD Bearish Crossover
+    enabled: false
     description: MACD line crossed below signal line
     mode: history
     signal: bearish
@@ -77,6 +117,7 @@ scans:
       - {field: macd, op: crosses_below, ref: macd_signal}
 
   - name: Strong Uptrend
+    enabled: false
     description: Price > 20 SMA > 50 SMA > 200 SMA
     mode: history
     signal: bullish
@@ -87,6 +128,7 @@ scans:
       - {field: sma_50, op: ">", ref: sma_200}
 
   - name: Below 200 SMA
+    enabled: false
     description: Price trading under its 200-day SMA (long-term weakness)
     mode: history
     signal: bearish
@@ -95,6 +137,7 @@ scans:
       - {field: close, op: "<", ref: sma_200}
 
   - name: Volume Spike
+    enabled: false
     description: Volume at least 2× the 20-day average
     mode: history
     signal: neutral
@@ -104,6 +147,7 @@ scans:
 
   # ---------- Fundamental (snapshot mode, or history files that include these columns) ----------
   - name: Value Pick
+    enabled: false
     description: PE under 20 with PB under 3
     mode: any
     signal: bullish
@@ -114,6 +158,7 @@ scans:
       - {field: pb, op: "<", value: 3}
 
   - name: Quality Compounder
+    enabled: false
     description: ROE above 15% with low debt
     mode: any
     signal: bullish
@@ -123,6 +168,7 @@ scans:
       - {field: debt_to_equity, op: "<", value: 0.5}
 
   - name: High Debt
+    enabled: false
     description: Debt-to-equity above 2
     mode: any
     signal: bearish
@@ -131,6 +177,7 @@ scans:
       - {field: debt_to_equity, op: ">", value: 2}
 
   - name: Dividend Yielder
+    enabled: false
     description: Dividend yield above 3%
     mode: any
     signal: bullish
