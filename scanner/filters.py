@@ -10,12 +10,11 @@ SHOW_OPTIONS = ["Collision + Above cluster", "Collision only", "All stocks"]
 
 def apply_ema_filters(df: pd.DataFrame, show: str = SHOW_OPTIONS[0],
                       min_change: Optional[float] = None,
-                      min_rvol: Optional[float] = None,
-                      max_rvol: Optional[float] = None) -> pd.DataFrame:
-    """Filter EMA-collision metrics. ``None`` means "no limit".
+                      min_rvol: Optional[float] = None) -> pd.DataFrame:
+    """Filter EMA-collision metrics. ``None`` means "no filter".
 
-    When a relative-volume limit is set, stocks without a relative-volume value are excluded
-    (they can't be confirmed to be inside the range).
+    ``min_rvol`` hides every stock with relative volume below it (inclusive: 2.0 keeps 2.0);
+    stocks without a relative-volume value are hidden too, since they can't be confirmed.
     """
     out = df
     if show == "Collision + Above cluster":
@@ -24,12 +23,6 @@ def apply_ema_filters(df: pd.DataFrame, show: str = SHOW_OPTIONS[0],
         out = out[out["collision"] == 1]
     if min_change is not None and "change_pct" in out:
         out = out[out["change_pct"] >= min_change]
-    if (min_rvol is not None or max_rvol is not None) and "relative_volume" in out:
-        rv = out["relative_volume"]
-        keep = rv.notna()
-        if min_rvol is not None:
-            keep &= rv >= min_rvol
-        if max_rvol is not None:
-            keep &= rv <= max_rvol
-        out = out[keep]
+    if min_rvol is not None and "relative_volume" in out:
+        out = out[out["relative_volume"] >= min_rvol]
     return out

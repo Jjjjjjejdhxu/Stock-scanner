@@ -156,16 +156,10 @@ def _opt(v):
     return None if v in (None, "") else float(v)
 
 
-st.sidebar.markdown("**Relative volume filter**")
-rv1, rv2 = st.sidebar.columns(2)
-min_rv = rv1.number_input("Min", value=_opt(params.get("min_relative_volume")), min_value=0.0,
-                          step=0.5, format="%.2f", placeholder="no min", key="min_rv")
-max_rv = rv2.number_input("Max", value=_opt(params.get("max_relative_volume")), min_value=0.0,
-                          step=0.5, format="%.2f", placeholder="no max", key="max_rv")
-if min_rv is not None and max_rv is not None and min_rv > max_rv:
-    st.sidebar.error("Min relative volume is greater than Max — nothing will match.")
-st.sidebar.caption("Leave blank for no limit. Stocks without a relative-volume value are hidden "
-                   "when a limit is set.")
+min_rv = st.sidebar.number_input(
+    "Min relative volume", value=_opt(params.get("min_relative_volume")), min_value=0.0,
+    step=0.5, format="%.2f", placeholder="no filter", key="min_rv",
+    help="Hides every stock with relative volume below this number. Leave blank for no filter.")
 chosen = st.sidebar.multiselect("Scans to run", [s.name for s in applicable],
                                 default=[s.name for s in applicable if s.enabled])
 scans = [s for s in applicable if s.name in chosen]
@@ -216,7 +210,7 @@ with tab_ema:
         mode_sel = f1.radio("Show", SHOW_OPTIONS, horizontal=True)
         min_chg = f2.number_input("Min today's change %", value=None, step=0.5, format="%.2f",
                                   placeholder="no filter")
-        ema_view = apply_ema_filters(ema_view, mode_sel, min_chg, min_rv, max_rv)
+        ema_view = apply_ema_filters(ema_view, mode_sel, min_chg, min_rv)
 
         sort_cols = [c for c in ("collision", "price_above_cluster", "relative_volume") if c in ema_view]
         ema_view = ema_view.sort_values(sort_cols, ascending=False, na_position="last")
@@ -227,11 +221,7 @@ with tab_ema:
             rv_note = f" · relative volume vs {params['rvol_baseline'].rsplit('_', 1)[1]}-day avg"
         elif loaded.mode == "history":
             rv_note = " · relative volume vs 20-day avg"
-        rv_range = ""
-        if min_rv is not None or max_rv is not None:
-            rv_range = (f" · rel vol {'≥ %.2f' % min_rv if min_rv is not None else ''}"
-                        f"{' and ' if min_rv is not None and max_rv is not None else ''}"
-                        f"{'≤ %.2f' % max_rv if max_rv is not None else ''}")
+        rv_range = f" · rel vol ≥ {min_rv:.2f}" if min_rv is not None else ""
         st.caption(f"{len(ema_view)} stock(s) · gap ≤ {params['collision_threshold']:.2f}%{rv_range}{rv_note}")
         st.dataframe(
             ema_view, width="stretch", hide_index=True,

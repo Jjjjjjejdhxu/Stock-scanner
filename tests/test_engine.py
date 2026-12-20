@@ -242,16 +242,14 @@ def test_supplied_relative_volume_wins_over_average():
     assert m2["relative_volume"] == 99.54 and m2["collision"] == 1
 
 
-def test_relative_volume_filter_min_max():
+def test_min_relative_volume_filter():
     from scanner.filters import apply_ema_filters
     df = pd.DataFrame({"symbol": list("ABCDE"), "collision": [1, 1, 1, 1, 0],
                        "price_above_cluster": [1, 1, 1, 1, 1], "change_pct": [1, 2, 3, 4, 5],
                        "relative_volume": [0.8, 2.0, 9.1, np.nan, 50]})
     f = lambda **k: apply_ema_filters(df, **k)["symbol"].tolist()
-    assert f() == ["A", "B", "C", "D"]                         # no limits: NaN rvol kept
-    assert f(min_rvol=2) == ["B", "C"]                         # inclusive; NaN dropped
-    assert f(max_rvol=5) == ["A", "B"]
-    assert f(min_rvol=1, max_rvol=10) == ["B", "C"]
+    assert f() == ["A", "B", "C", "D"]                     # blank: no filter, NaN kept
+    assert f(min_rvol=2) == ["B", "C"]                     # below 2 hidden; 2.0 kept; NaN hidden
+    assert f(min_rvol=10) == []
     assert f(show="All stocks", min_rvol=10) == ["E"]
-    assert f(min_rvol=5, max_rvol=1) == []
     assert f(min_change=3, show="All stocks") == ["C", "D", "E"]
