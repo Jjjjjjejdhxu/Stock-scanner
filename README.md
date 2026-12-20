@@ -3,8 +3,11 @@
 Upload an Excel/CSV of stocks → get scan results (ranking, per-scan hits, charts, Excel export).
 
 ## EMA Collision Scanner (Pine v6 port)
-Excel/CSV needs one row per stock per trading day: `Symbol, Date, Close, Volume` (Open/High/Low optional, for charts).
-Give 200+ days per stock so EMAs match TradingView. Gap threshold: sidebar or `params.collision_threshold` in config/scans.yaml.
+**Recommended input — one row per stock** (template downloadable in the app):
+`Symbol, Close, EMA 10, EMA 20, EMA 25, Change % (or Prev Close), Volume + Avg Volume 20 (or Relative Volume), Sector?`
+
+**Alternative — price history:** `Symbol, Date, Close, Volume` per day (200+ days); EMAs are calculated.
+Gap threshold: sidebar or `params.collision_threshold` in config/scans.yaml.
 
 ## Run locally
     ./run.sh            # creates .venv on first run, opens http://localhost:8501

@@ -76,6 +76,13 @@ except Exception as e:  # bad YAML should not kill the app
     st.error(f"Could not read {SCANS_PATH.name}: {e}")
     st.stop()
 
+TEMPLATE = pd.DataFrame({
+    "Symbol": ["RELIANCE", "TCS"], "Close": [1432.80, 3418.60],
+    "EMA 10": [1428.10, 3390.20], "EMA 20": [1426.95, 3402.75], "EMA 25": [1426.40, 3409.10],
+    "Change %": [0.52, -0.31], "Volume": [8452310, 2105330], "Avg Volume 20": [7100000, 2450000],
+    "Sector": ["Energy", "IT"],
+})
+
 # ---------- main ----------
 if uploaded is None:
     st.title("Stock Scanner")
@@ -83,8 +90,27 @@ if uploaded is None:
         """
 Upload an Excel or CSV file in the sidebar to start.
 
-**🎯 EMA Collision Scanner** (port of your Pine script) needs price history with at least
-`Symbol, Date, Close, Volume` — ideally 200+ trading days per stock.
+### 🎯 EMA Collision Scanner — one row per stock (recommended)
+| Column | Required | Notes |
+|---|---|---|
+| **Symbol** | ✅ | `RELIANCE`, `NSE:RELIANCE` or `RELIANCE.NS` all work |
+| **Close** | ✅ | Latest close / LTP |
+| **EMA 10, EMA 20, EMA 25** | ✅ | Daily EMAs of close for the same day |
+| **Change %** | for "Today's change" | Or give **Prev Close** and it is calculated |
+| **Volume + Avg Volume 20** | for "Relative Volume" | Or give a **Relative Volume** column directly |
+| Sector | optional | Enables the sector filter |
+
+Rows with a missing EMA are shown as blank signals rather than guessed.
+"""
+    )
+    st.download_button("⬇️ Download Excel template", _excel_bytes({"Stocks": TEMPLATE}),
+                       file_name="ema_collision_template.xlsx",
+                       mime="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet")
+    st.markdown(
+        """
+---
+**Alternative:** price history (one row per stock per day: `Symbol, Date, Close, Volume`,
+200+ days) — the app calculates the EMAs itself.
 
 **Supported layouts**
 - **Price history** — one row per stock per day: `Symbol, Date, Open, High, Low, Close, Volume`
@@ -142,8 +168,9 @@ tab_ema, tab_rank, tab_scan, tab_chart, tab_data = st.tabs(
     ["🎯 EMA Collision", "🏆 Ranking", "🔍 By Scan", "📊 Chart", "🗂 Data"])
 
 with tab_ema:
-    if loaded.mode != "history" or "ema_spread_pct" not in report.metrics:
-        st.info("EMA Collision needs price history: Symbol, Date, Close, Volume (one row per stock per day).")
+    if "ema_spread_pct" not in report.metrics:
+        st.info("EMA Collision needs either **EMA 10 / EMA 20 / EMA 25 + Close columns** (one row per stock) "
+                "or price history (Symbol, Date, Close, Volume). Download the template from the start page.")
     else:
         m = report.metrics
         cols = ["symbol", "date", "close", "collision", "price_above_cluster", "change_pct",

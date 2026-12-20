@@ -44,6 +44,37 @@ def add_ema_collision(g: pd.DataFrame, threshold: float = 0.30) -> pd.DataFrame:
     change_pct          = (close / close[1] - 1) * 100
     relative_volume     = volume / SMA(volume, 20)  (NaN if avg is 0)
     """
+    _collision_core(g, threshold)
+    if "volume" in g:
+        avg = sma(g["volume"], 20)
+        g["relative_volume"] = (g["volume"] / avg).where(avg > 0)
+    return g
+
+
+SNAPSHOT_EMA_COLS = ("ema_10", "ema_20", "ema_25")
+
+
+def has_supplied_emas(df: pd.DataFrame) -> bool:
+    return all(c in df.columns for c in SNAPSHOT_EMA_COLS) and "close" in df.columns
+
+
+def add_snapshot_ema_collision(df: pd.DataFrame, threshold: float = 0.30) -> pd.DataFrame:
+    """Same Pine logic, but using EMA10/20/25 values supplied in the file (one row per stock).
+
+    change_pct      : supplied column, else computed from prev_close
+    relative_volume : supplied column, else volume / avg_volume_20
+    """
+    g = df.copy()
+    _collision_core(g, threshold)
+    if "change_pct" not in g and "prev_close" in g:
+        g["change_pct"] = (g["close"] / g["prev_close"].where(g["prev_close"] > 0) - 1) * 100
+    if "relative_volume" not in g and {"volume", "avg_volume_20"}.issubset(g.columns):
+        g["relative_volume"] = (g["volume"] / g["avg_volume_20"]).where(g["avg_volume_20"] > 0)
+    return g
+
+
+def _collision_core(g: pd.DataFrame, threshold: float) -> None:
+    """Spread / collision / price-above-cluster from ema_10/20/25 + close (in place)."""
     c = g["close"]
     e10, e20, e25 = g["ema_10"], g["ema_20"], g["ema_25"]
     hi = pd.concat([e10, e20, e25], axis=1).max(axis=1, skipna=False)
@@ -55,10 +86,6 @@ def add_ema_collision(g: pd.DataFrame, threshold: float = 0.30) -> pd.DataFrame:
     g["collision"] = (g["ema_spread_pct"] <= threshold).astype(float).where(valid)
     g["price_above_cluster"] = (c >= hi).astype(float).where(valid)
     g["collision_setup"] = (g["collision"] * g["price_above_cluster"]).where(valid)
-    if "volume" in g:
-        avg = sma(g["volume"], 20)
-        g["relative_volume"] = (g["volume"] / avg).where(avg > 0)
-    return g
 
 
 def add_indicators(g: pd.DataFrame, params: Optional[dict] = None) -> pd.DataFrame:

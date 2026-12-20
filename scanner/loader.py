@@ -30,6 +30,16 @@ COLUMN_ALIASES = {
     "dividend_yield": ["dividend_yield", "div_yield", "dy"],
     "eps": ["eps", "earnings_per_share"],
     "sector": ["sector", "industry"],
+    "ema_10": ["ema_10", "ema10", "10_ema", "ema_10_d", "ema_10_1d", "exponential_moving_average_10"],
+    "ema_20": ["ema_20", "ema20", "20_ema", "ema_20_d", "ema_20_1d", "exponential_moving_average_20"],
+    "ema_25": ["ema_25", "ema25", "25_ema", "ema_25_d", "ema_25_1d", "exponential_moving_average_25"],
+    "change_pct": ["change_pct", "chg_pct", "pct_change", "pct_chg", "change_pct_1d", "price_change_pct",
+                   "todays_change_pct", "today_change_pct", "day_change_pct", "net_change_pct"],
+    "prev_close": ["prev_close", "previous_close", "prev_close_price", "pclose", "prev_day_close", "yesterday_close"],
+    "avg_volume_20": ["avg_volume_20", "avg_volume", "average_volume", "avg_vol", "avg_vol_20", "avg_volume_20d",
+                      "average_volume_20", "average_volume_20_day", "average_volume_20d", "volume_sma_20",
+                      "sma_volume_20", "volume_avg_20", "20d_avg_volume", "20_day_avg_volume"],
+    "relative_volume": ["relative_volume", "rvol", "rel_volume", "rel_vol", "relative_vol", "relative_volume_20"],
     "high_52w": ["high_52w", "52w_high", "52_week_high", "fifty_two_week_high"],
     "low_52w": ["low_52w", "52w_low", "52_week_low", "fifty_two_week_low"],
 }
@@ -45,7 +55,8 @@ class LoadResult:
 
 
 def _norm(name: str) -> str:
-    return re.sub(r"[^a-z0-9]+", "_", str(name).strip().lower()).strip("_")
+    n = str(name).strip().lower().replace("%", " pct ").replace("'", "")
+    return re.sub(r"[^a-z0-9]+", "_", n).strip("_")
 
 
 def normalise_columns(df: pd.DataFrame) -> tuple:
@@ -84,7 +95,11 @@ def load_file(file: Union[str, IO], filename: str = "", sheet: Union[str, int, N
     else:
         raw = pd.read_excel(file, sheet_name=sheet)
         sheet_name = str(sheet)
+    return prepare_dataframe(raw, source=sheet_name)
 
+
+def prepare_dataframe(raw: pd.DataFrame, source: str = "data") -> LoadResult:
+    """Normalise any raw DataFrame (Excel, CSV or live feed) into a LoadResult."""
     raw = raw.dropna(how="all").dropna(axis=1, how="all")
     df, renamed = normalise_columns(raw)
     warnings: List[str] = []
@@ -94,7 +109,10 @@ def load_file(file: Union[str, IO], filename: str = "", sheet: Union[str, int, N
             "Could not find a symbol/ticker column. Expected one of: "
             + ", ".join(COLUMN_ALIASES["symbol"])
         )
-    df["symbol"] = df["symbol"].astype(str).str.strip().str.upper()
+    # "NSE:RELIANCE" / "RELIANCE.NS" -> "RELIANCE"
+    df["symbol"] = (df["symbol"].astype(str).str.strip().str.upper()
+                    .str.split(":").str[-1].str.replace(r"\.(NS|BO)$", "", regex=True))
+    df = df[~df["symbol"].isin(["", "NAN", "NONE"])]
 
     if "date" in df.columns:
         df["date"] = pd.to_datetime(df["date"], errors="coerce", dayfirst=True)
@@ -125,5 +143,5 @@ def load_file(file: Union[str, IO], filename: str = "", sheet: Union[str, int, N
             warnings.append(f"{dups} duplicate symbols found; keeping the last row for each.")
             df = df.drop_duplicates("symbol", keep="last")
 
-    return LoadResult(df=df.reset_index(drop=True), mode=mode, sheet=sheet_name,
+    return LoadResult(df=df.reset_index(drop=True), mode=mode, sheet=source,
                       renamed=renamed, warnings=warnings)

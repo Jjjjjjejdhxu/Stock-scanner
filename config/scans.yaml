@@ -15,9 +15,10 @@ params:
 
 scans:
   # ---------- EMA Collision Scanner (port of the Pine v6 script) ----------
+  # Works on price history (EMAs computed) OR one-row-per-stock files with EMA 10/20/25 columns.
   - name: EMA Collision + Price Above Cluster
     description: EMA10/20/25 within the collision gap AND close at/above the whole EMA cluster
-    mode: history
+    mode: any
     signal: bullish
     weight: 5
     conditions:
@@ -26,7 +27,7 @@ scans:
 
   - name: EMA Collision
     description: Spread between EMA10/20/25 is <= the collision gap %
-    mode: history
+    mode: any
     signal: neutral
     weight: 1
     conditions:
@@ -34,7 +35,7 @@ scans:
 
   - name: Price Above EMA Cluster
     description: Close >= highest of EMA10/20/25
-    mode: history
+    mode: any
     signal: bullish
     weight: 1
     conditions:

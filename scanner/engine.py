@@ -6,7 +6,7 @@ from typing import Dict, List, Optional
 
 import pandas as pd
 
-from .indicators import latest_with_prev
+from .indicators import add_snapshot_ema_collision, has_supplied_emas, latest_with_prev
 from .loader import LoadResult
 from .rules import Scan
 
@@ -26,6 +26,8 @@ class ScanReport:
 def build_metrics(loaded: LoadResult, params: Optional[dict] = None) -> pd.DataFrame:
     if loaded.mode == "history":
         return latest_with_prev(loaded.df, params)
+    if has_supplied_emas(loaded.df):
+        return add_snapshot_ema_collision(loaded.df, float((params or {}).get("collision_threshold", 0.30)))
     return loaded.df.copy()
 
 

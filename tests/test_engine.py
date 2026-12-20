@@ -141,3 +141,64 @@ def test_relative_volume_zero_average_is_nan():
                        "close": np.linspace(10, 11, n), "volume": [0] * n})
     m = run_scans(load_file(_xlsx(df), filename="x.xlsx"), []).metrics.iloc[0]
     assert pd.isna(m["relative_volume"])
+
+
+# ---------- Supplied-EMA snapshot mode (one row per stock) ----------
+def _scan_snapshot(df, thr=0.30):
+    from scanner import load_config
+    scans, params = load_config("config/scans.yaml")
+    params["collision_threshold"] = thr
+    return run_scans(load_file(_xlsx(df), filename="x.xlsx"), [s for s in scans if s.enabled], params)
+
+
+def test_snapshot_supplied_emas_tradingview_style_headers():
+    df = pd.DataFrame({
+        "Symbol": ["NSE:AAA", "BBB.NS", "CCC", "DDD"],
+        "Price": [101.0, 99.0, 100.0, 100.0],
+        "EMA 10": [100.2, 100.2, 100.0, 100.0],
+        "EMA(20)": [100.1, 100.1, 104.0, None],   # CCC: wide spread, DDD: missing EMA
+        "EMA25": [100.0, 100.0, 108.0, 100.0],
+        "Change %": [1.5, -0.4, 0.1, 0.0],
+        "Volume": [3000, 1000, 1000, 1000], "Avg Volume (20)": [1000, 2000, 0, 1000],
+    })
+    rep = _scan_snapshot(df)
+    m = rep.metrics.set_index("symbol")
+    assert rep.mode == "snapshot"
+    assert m.loc["AAA", "ema_spread_pct"] == pytest.approx(0.2 / 100.1 * 100)
+    assert (m.loc["AAA", "collision"], m.loc["AAA", "price_above_cluster"]) == (1, 1)
+    assert (m.loc["BBB", "collision"], m.loc["BBB", "price_above_cluster"]) == (1, 0)
+    assert m.loc["CCC", "collision"] == 0
+    assert pd.isna(m.loc["DDD", "collision"])              # missing EMA -> no signal
+    assert m.loc["AAA", "relative_volume"] == pytest.approx(3.0)
+    assert pd.isna(m.loc["CCC", "relative_volume"])        # avg volume 0 -> NaN (Pine: na)
+    assert m.loc["AAA", "change_pct"] == 1.5
+    assert rep.hits["EMA Collision + Price Above Cluster"] == ["AAA"]
+    assert sorted(rep.hits["EMA Collision"]) == ["AAA", "BBB"]
+
+
+def test_snapshot_change_from_prev_close_and_direct_rvol():
+    df = pd.DataFrame({"Ticker": ["X"], "LTP": [102.0], "Prev Close": [100.0],
+                       "EMA10": [101.0], "EMA20": [101.0], "EMA25": [101.0], "RVOL": [2.4]})
+    m = _scan_snapshot(df).metrics.iloc[0]
+    assert m["change_pct"] == pytest.approx(2.0)
+    assert m["relative_volume"] == 2.4
+
+
+def test_snapshot_1200_stocks_fast():
+    import time
+    rng = np.random.default_rng(7)
+    n = 1200
+    base = rng.uniform(50, 5000, n)
+    df = pd.DataFrame({
+        "Symbol": [f"STK{i:04d}" for i in range(n)], "Close": base * rng.uniform(0.98, 1.02, n),
+        "EMA 10": base * rng.uniform(0.995, 1.005, n), "EMA 20": base * rng.uniform(0.995, 1.005, n),
+        "EMA 25": base * rng.uniform(0.995, 1.005, n), "Change %": rng.normal(0, 2, n),
+        "Volume": rng.integers(1e4, 1e7, n), "Avg Volume 20": rng.integers(1e4, 1e7, n),
+    })
+    t = time.perf_counter()
+    rep = _scan_snapshot(df)
+    elapsed = time.perf_counter() - t
+    assert len(rep.metrics) == n and rep.metrics["collision"].notna().all()
+    assert elapsed < 5, elapsed
+    print(f"\n1200-stock scan incl. Excel read: {elapsed:.2f}s, "
+          f"{len(rep.hits['EMA Collision + Price Above Cluster'])} setups")
