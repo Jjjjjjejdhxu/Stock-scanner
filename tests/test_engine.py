@@ -261,3 +261,45 @@ def test_tickers_csv():
     assert tickers_csv(df) == "NFL,CEMPRO,M&M"
     assert tickers_csv(df, "NSE:") == "NSE:NFL,NSE:CEMPRO,NSE:M&M"
     assert tickers_csv(df.iloc[0:0]) == ""
+
+
+# ---------- Volume colour (red / green) ----------
+def _ema_row(sym, close, open_=None, change=1.0):
+    r = {"Symbol": sym, "Price": close, "Exponential moving average, 10, 1 day": close - 1,
+         "Exponential moving average, 20, 1 day": close - 1, "Exponential moving average, 25, 1 day": close - 1,
+         "Price change %, 1 day": change, "Relative Volume, 1 day": 3.0}
+    if open_ is not None:
+        r["Open, 1 day"] = open_
+    return r
+
+
+def test_volume_colour_uses_open_tradingview_rule():
+    from scanner.filters import apply_ema_filters
+    df = pd.DataFrame([
+        _ema_row("GREEN", 100, open_=95, change=5),     # close > open
+        _ema_row("GAPFADE", 100, open_=108, change=6),  # up vs yesterday but closed below open -> RED
+        _ema_row("FLAT", 100, open_=100, change=0.5),   # close == open -> green (TV: close >= open)
+        _ema_row("DOWN", 100, open_=102, change=-2),
+    ])
+    m = _scan_snapshot(df).metrics.set_index("symbol")
+    assert m["green_volume"].to_dict() == {"GREEN": 1, "GAPFADE": 0, "FLAT": 1, "DOWN": 0}
+    kept = apply_ema_filters(m.reset_index(), exclude_red=True)["symbol"].tolist()
+    assert kept == ["GREEN", "FLAT"]
+    assert len(apply_ema_filters(m.reset_index(), exclude_red=False)) == 4
+
+
+def test_volume_colour_fallback_to_change_pct_without_open():
+    from scanner.indicators import volume_color_basis
+    df = pd.DataFrame([_ema_row("UP", 100, change=2), _ema_row("DN", 100, change=-0.1)])
+    rep = _scan_snapshot(df)
+    assert rep.metrics.set_index("symbol")["green_volume"].to_dict() == {"UP": 1, "DN": 0}
+    assert volume_color_basis(rep.metrics) == "prev_close"
+
+
+def test_volume_colour_history_mode():
+    n = 60
+    dates = pd.bdate_range("2025-01-01", periods=n)
+    close = np.linspace(100, 110, n)
+    df = pd.DataFrame({"symbol": "H", "date": dates, "open": close + 0.5, "close": close, "volume": 1000})
+    m = run_scans(load_file(_xlsx(df), filename="x.xlsx"), []).metrics.iloc[0]
+    assert m["green_volume"] == 0      # closed below open on the last bar

@@ -10,11 +10,13 @@ SHOW_OPTIONS = ["Collision + Above cluster", "Collision only", "All stocks"]
 
 def apply_ema_filters(df: pd.DataFrame, show: str = SHOW_OPTIONS[0],
                       min_change: Optional[float] = None,
-                      min_rvol: Optional[float] = None) -> pd.DataFrame:
+                      min_rvol: Optional[float] = None,
+                      exclude_red: bool = False) -> pd.DataFrame:
     """Filter EMA-collision metrics. ``None`` means "no filter".
 
     ``min_rvol`` hides every stock with relative volume below it (inclusive: 2.0 keeps 2.0);
     stocks without a relative-volume value are hidden too, since they can't be confirmed.
+    ``exclude_red`` keeps only green-volume stocks (unknown colour is hidden too).
     """
     out = df
     if show == "Collision + Above cluster":
@@ -25,6 +27,8 @@ def apply_ema_filters(df: pd.DataFrame, show: str = SHOW_OPTIONS[0],
         out = out[out["change_pct"] >= min_change]
     if min_rvol is not None and "relative_volume" in out:
         out = out[out["relative_volume"] >= min_rvol]
+    if exclude_red and "green_volume" in out:
+        out = out[out["green_volume"] == 1]
     return out
 
 

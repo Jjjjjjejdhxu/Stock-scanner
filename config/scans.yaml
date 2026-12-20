@@ -13,6 +13,7 @@
 params:
   collision_threshold: 0.30   # Pine: input.float(0.30, "EMA Collision Gap (%)")
   min_relative_volume: null   # hide stocks below this relative volume, e.g. 2  (null = no filter)
+  exclude_red_volume: true    # hide red-volume stocks (close < open; fallback: change % < 0)
 
 scans:
   # ---------- EMA Collision Scanner (port of the Pine v6 script) ----------

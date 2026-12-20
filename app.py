@@ -14,7 +14,8 @@ from plotly.subplots import make_subplots
 
 from scanner import load_config, load_file, run_scans
 from scanner.filters import SHOW_OPTIONS, apply_ema_filters, tickers_csv
-from scanner.indicators import add_indicators, avg_volume_columns, default_rvol_baseline
+from scanner.indicators import (add_indicators, avg_volume_columns, default_rvol_baseline,
+                                volume_color_basis)
 
 ROOT = Path(__file__).parent
 SCANS_PATH = ROOT / "config" / "scans.yaml"
@@ -160,6 +161,17 @@ min_rv = st.sidebar.number_input(
     "Min relative volume", value=_opt(params.get("min_relative_volume")), min_value=0.0,
     step=0.5, format="%.2f", placeholder="no filter", key="min_rv",
     help="Hides every stock with relative volume below this number. Leave blank for no filter.")
+vc_basis = volume_color_basis(loaded.df) if loaded.mode == "snapshot" else (
+    "open" if "open" in loaded.df else "prev_close")
+exclude_red = st.sidebar.checkbox(
+    "Exclude red volume", value=bool(params.get("exclude_red_volume", True)), key="exclude_red",
+    help="Red = close below open (TradingView Volume default). Without an Open column the app "
+         "uses today's change % below 0 instead.")
+if exclude_red and vc_basis == "prev_close":
+    st.sidebar.caption("ℹ️ No Open column in file — red = today's change % < 0. "
+                       "Add **Open, 1 day** to your export for TradingView's rule.")
+elif exclude_red and vc_basis is None:
+    st.sidebar.caption("⚠️ No Open or Change % column — volume colour unknown, all stocks hidden.")
 chosen = st.sidebar.multiselect("Scans to run", [s.name for s in applicable],
                                 default=[s.name for s in applicable if s.enabled])
 scans = [s for s in applicable if s.name in chosen]
@@ -199,7 +211,7 @@ with tab_ema:
     else:
         m = report.metrics
         cols = ["symbol", "description", "date", "close", "collision", "price_above_cluster", "change_pct",
-                "relative_volume", "ema_spread_pct", "ema_10", "ema_20", "ema_25"]
+                "relative_volume", "green_volume", "ema_spread_pct", "ema_10", "ema_20", "ema_25"]
         if "sector" in m:
             cols.append("sector")
         ema_view = m[[c for c in cols if c in m.columns]].copy()
@@ -210,7 +222,7 @@ with tab_ema:
         mode_sel = f1.radio("Show", SHOW_OPTIONS, horizontal=True)
         min_chg = f2.number_input("Min today's change %", value=None, step=0.5, format="%.2f",
                                   placeholder="no filter")
-        ema_view = apply_ema_filters(ema_view, mode_sel, min_chg, min_rv)
+        ema_view = apply_ema_filters(ema_view, mode_sel, min_chg, min_rv, exclude_red)
 
         sort_cols = [c for c in ("collision", "price_above_cluster", "relative_volume") if c in ema_view]
         ema_view = ema_view.sort_values(sort_cols, ascending=False, na_position="last")
@@ -222,6 +234,8 @@ with tab_ema:
         elif loaded.mode == "history":
             rv_note = " · relative volume vs 20-day avg"
         rv_range = f" · rel vol ≥ {min_rv:.2f}" if min_rv is not None else ""
+        if exclude_red:
+            rv_range += " · red volume excluded"
         st.caption(f"{len(ema_view)} stock(s) · gap ≤ {params['collision_threshold']:.2f}%{rv_range}{rv_note}")
         if len(ema_view):
             cp1, cp2 = st.columns([4, 1])
@@ -229,7 +243,9 @@ with tab_ema:
                                       help="TradingView watchlists accept 'NSE:NFL,NSE:CEMPRO'")
             cp1.markdown(f"**📋 Copy tickers ({len(ema_view)})** — click the copy icon at the right of the box")
             st.code(tickers_csv(ema_view, "NSE:" if nse_prefix else ""), language=None, wrap_lines=True)
-        display_cols = [c for c in ("symbol", "description", "change_pct", "relative_volume")
+        if "green_volume" in ema_view and not exclude_red:
+            ema_view = ema_view.assign(volume_color=ema_view["green_volume"].map({1.0: "🟢", 0.0: "🔴"}))
+        display_cols = [c for c in ("symbol", "description", "change_pct", "relative_volume", "volume_color")
                         if c in ema_view.columns]
         st.dataframe(
             ema_view[display_cols], width="stretch", hide_index=True,
@@ -238,6 +254,7 @@ with tab_ema:
                 "description": st.column_config.TextColumn("Company"),
                 "change_pct": st.column_config.NumberColumn("Today's Change %", format="%.2f"),
                 "relative_volume": st.column_config.NumberColumn("Relative Volume", format="%.2f"),
+                "volume_color": st.column_config.TextColumn("Volume"),
             },
         )
 

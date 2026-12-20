@@ -46,6 +46,7 @@ def add_ema_collision(g: pd.DataFrame, threshold: float = 0.30) -> pd.DataFrame:
     relative_volume     = volume / SMA(volume, 20)  (NaN if avg is 0)
     """
     _collision_core(g, threshold)
+    add_volume_color(g)
     if "volume" in g:
         avg = sma(g["volume"], 20)
         g["relative_volume"] = (g["volume"] / avg).where(avg > 0)
@@ -85,12 +86,34 @@ def add_snapshot_ema_collision(df: pd.DataFrame, threshold: float = 0.30,
     _collision_core(g, threshold)
     if "change_pct" not in g and "prev_close" in g:
         g["change_pct"] = (g["close"] / g["prev_close"].where(g["prev_close"] > 0) - 1) * 100
+    add_volume_color(g)
     if "relative_volume" in g:
         return g
     base = rvol_baseline if rvol_baseline in g.columns else default_rvol_baseline(g)
     if base and "volume" in g:
         g["relative_volume"] = (g["volume"] / g[base]).where(g[base] > 0)
     return g
+
+
+def add_volume_color(g: pd.DataFrame) -> None:
+    """green_volume = 1 (green) / 0 (red) / NaN (unknown), in place.
+
+    TradingView Volume default: green if close >= open, red if close < open.
+    Fallback when there is no open price: today's change % >= 0 (close vs previous close).
+    """
+    if "open" in g and g["open"].notna().any():
+        known = g["open"].notna() & g["close"].notna()
+        g["green_volume"] = (g["close"] >= g["open"]).astype(float).where(known)
+    elif "change_pct" in g:
+        g["green_volume"] = (g["change_pct"] >= 0).astype(float).where(g["change_pct"].notna())
+
+
+def volume_color_basis(df: pd.DataFrame) -> Optional[str]:
+    if "open" in df and df["open"].notna().any():
+        return "open"
+    if "change_pct" in df:
+        return "prev_close"
+    return None
 
 
 def _collision_core(g: pd.DataFrame, threshold: float) -> None:

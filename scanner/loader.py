@@ -57,6 +57,7 @@ PATTERN_ALIASES = [
     (re.compile(r"^(?:price_)?change_pct_1_?d(?:ay)?$"), "change_pct"),
     (re.compile(r"^volume_1_?d(?:ay)?$"), "volume"),
     (re.compile(r"^price_1_?d(?:ay)?$"), "close"),
+    (re.compile(r"^open(?:_price)?(?:_1_?d(?:ay)?)?$"), "open"),
     (re.compile(r"^relative_volume(?:_1_?d(?:ay)?)?$"), "relative_volume"),
 ]
 
