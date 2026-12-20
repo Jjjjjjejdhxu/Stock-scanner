@@ -26,3 +26,10 @@ def apply_ema_filters(df: pd.DataFrame, show: str = SHOW_OPTIONS[0],
     if min_rvol is not None and "relative_volume" in out:
         out = out[out["relative_volume"] >= min_rvol]
     return out
+
+
+def tickers_csv(df: pd.DataFrame, prefix: str = "") -> str:
+    """Comma-separated tickers in display order, e.g. 'NFL,CEMPRO' or 'NSE:NFL,NSE:CEMPRO'."""
+    if df.empty or "symbol" not in df:
+        return ""
+    return ",".join(f"{prefix}{s}" for s in df["symbol"].astype(str))

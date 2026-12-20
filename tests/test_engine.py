@@ -253,3 +253,11 @@ def test_min_relative_volume_filter():
     assert f(min_rvol=10) == []
     assert f(show="All stocks", min_rvol=10) == ["E"]
     assert f(min_change=3, show="All stocks") == ["C", "D", "E"]
+
+
+def test_tickers_csv():
+    from scanner.filters import tickers_csv
+    df = pd.DataFrame({"symbol": ["NFL", "CEMPRO", "M&M"]})
+    assert tickers_csv(df) == "NFL,CEMPRO,M&M"
+    assert tickers_csv(df, "NSE:") == "NSE:NFL,NSE:CEMPRO,NSE:M&M"
+    assert tickers_csv(df.iloc[0:0]) == ""

@@ -13,7 +13,7 @@ import streamlit as st
 from plotly.subplots import make_subplots
 
 from scanner import load_config, load_file, run_scans
-from scanner.filters import SHOW_OPTIONS, apply_ema_filters
+from scanner.filters import SHOW_OPTIONS, apply_ema_filters, tickers_csv
 from scanner.indicators import add_indicators, avg_volume_columns, default_rvol_baseline
 
 ROOT = Path(__file__).parent
@@ -223,6 +223,12 @@ with tab_ema:
             rv_note = " · relative volume vs 20-day avg"
         rv_range = f" · rel vol ≥ {min_rv:.2f}" if min_rv is not None else ""
         st.caption(f"{len(ema_view)} stock(s) · gap ≤ {params['collision_threshold']:.2f}%{rv_range}{rv_note}")
+        if len(ema_view):
+            cp1, cp2 = st.columns([4, 1])
+            nse_prefix = cp2.checkbox("Add NSE: prefix", value=False, key="nse_prefix",
+                                      help="TradingView watchlists accept 'NSE:NFL,NSE:CEMPRO'")
+            cp1.markdown(f"**📋 Copy tickers ({len(ema_view)})** — click the copy icon at the right of the box")
+            st.code(tickers_csv(ema_view, "NSE:" if nse_prefix else ""), language=None, wrap_lines=True)
         st.dataframe(
             ema_view, width="stretch", hide_index=True,
             column_config={
