@@ -14,6 +14,11 @@ params:
   collision_threshold: 0.30   # Pine: input.float(0.30, "EMA Collision Gap (%)")
   min_relative_volume: null   # hide stocks below this relative volume, e.g. 2  (null = no filter)
   exclude_red_volume: true    # hide red-volume stocks (close < open; fallback: change % < 0)
+  # Per-timeframe overrides for the sidebar Timeframe toggle (anything not set falls back to above).
+  # Intraday EMAs sit much closer together, so 15 min uses a tighter default gap.
+  timeframes:
+    Daily: {}
+    15 min: {collision_threshold: 0.10}
 
 scans:
   # ---------- EMA Collision Scanner (port of the Pine v6 script) ----------

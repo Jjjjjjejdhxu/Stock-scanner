@@ -5,6 +5,7 @@ Run locally:  streamlit run app.py
 from __future__ import annotations
 
 import io
+import re
 from pathlib import Path
 
 import pandas as pd
@@ -137,9 +138,30 @@ except Exception as e:
 applicable = [s for s in all_scans if s.applies_to(loaded.mode)]
 _tf = f" · EMAs `{loaded.ema_timeframe}`" if loaded.ema_timeframe else ""
 st.sidebar.markdown(f"**Detected:** `{loaded.mode}` · {loaded.df['symbol'].nunique()} symbols{_tf}")
+
+
+def _tf_label(tf: str) -> str:
+    """'1 day'/'' -> 'Daily', '15 minutes' -> '15 min', anything else as-is."""
+    if tf in ("", "1 day", "1 d", "1d"):
+        return "Daily"
+    return re.sub(r"^(\d+) ?(?:minutes?|mins?|m)$", r"\1 min", tf)
+
+
+tf_presets = params.pop("timeframes", None) or {"Daily": {}, "15 min": {}}
+file_tf = _tf_label(loaded.ema_timeframe.split(",")[0].strip())
+tf_options = list(tf_presets) + ([file_tf] if file_tf not in tf_presets else [])
+timeframe = st.sidebar.radio(
+    "Timeframe", tf_options, index=tf_options.index(file_tf), horizontal=True,
+    key=f"tf_{uploaded.name}",
+    help="Auto-selected from the file's EMA columns. Each timeframe remembers its own gap and "
+         "min relative volume.")
+if loaded.mode == "snapshot" and timeframe != file_tf:
+    st.sidebar.warning(f"This file has **{file_tf}** EMAs. Upload a {timeframe} export "
+                       f"to scan {timeframe}.")
+params.update(tf_presets.get(timeframe) or {})
 params["collision_threshold"] = st.sidebar.number_input(
     "EMA Collision Gap (%)", min_value=0.0, value=float(params.get("collision_threshold", 0.30)),
-    step=0.05, format="%.2f")
+    step=0.05, format="%.2f", key=f"gap_{timeframe}")
 rvol_supplied = loaded.mode == "snapshot" and "relative_volume" in loaded.df.columns
 rvol_cols = avg_volume_columns(loaded.df) if loaded.mode == "snapshot" and not rvol_supplied else []
 if rvol_supplied:
@@ -160,7 +182,7 @@ def _opt(v):
 
 min_rv = st.sidebar.number_input(
     "Min relative volume", value=_opt(params.get("min_relative_volume")), min_value=0.0,
-    step=0.5, format="%.2f", placeholder="no filter", key="min_rv",
+    step=0.5, format="%.2f", placeholder="no filter", key=f"min_rv_{timeframe}",
     help="Hides every stock with relative volume below this number. Leave blank for no filter.")
 vc_basis = volume_color_basis(loaded.df) if loaded.mode == "snapshot" else (
     "open" if "open" in loaded.df else "prev_close")
