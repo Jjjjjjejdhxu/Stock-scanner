@@ -5,12 +5,14 @@ Run locally:  streamlit run app.py
 from __future__ import annotations
 
 import io
+import json
 import re
 from pathlib import Path
 
 import pandas as pd
 import plotly.graph_objects as go
 import streamlit as st
+import streamlit.components.v1 as components
 from plotly.subplots import make_subplots
 
 from scanner import load_config, load_file, run_scans
@@ -26,6 +28,28 @@ st.set_page_config(page_title="Stock Scanner", page_icon="📈", layout="wide")
 
 # ---------- helpers ----------
 @st.cache_data(show_spinner=False)
+
+def _copy_button(text: str, count: int) -> None:
+    """One button that copies the tickers to the clipboard without showing them."""
+    payload = json.dumps(text)
+    components.html(f"""
+<button id="b" style="font:600 16px sans-serif;padding:10px 18px;border:0;border-radius:8px;
+  background:#ff4b4b;color:#fff;cursor:pointer">📋 Copy {count} tickers (NSE:)</button>
+<span id="m" style="font:14px sans-serif;margin-left:10px;color:#2e7d32"></span>
+<script>
+const t = {payload}, b = document.getElementById("b"), m = document.getElementById("m");
+function fallback() {{
+  const a = document.createElement("textarea"); a.value = t; document.body.appendChild(a);
+  a.select(); const ok = document.execCommand("copy"); a.remove(); return ok;
+}}
+b.onclick = async () => {{
+  let ok = false;
+  try {{ await navigator.clipboard.writeText(t); ok = true; }} catch (e) {{ ok = fallback(); }}
+  m.textContent = ok ? "✓ Copied" : "Copy blocked by browser";
+  m.style.color = ok ? "#2e7d32" : "#c62828";
+}};
+</script>""", height=56)
+
 def _load(file_bytes: bytes, filename: str, sheet):
     return load_file(io.BytesIO(file_bytes), filename=filename, sheet=sheet)
 
@@ -262,25 +286,22 @@ with tab_ema:
         tf_note = f" · {loaded.ema_timeframe} EMAs" if loaded.ema_timeframe else ""
         st.caption(f"{len(ema_view)} stock(s){tf_note} · gap ≤ {params['collision_threshold']:.2f}%{rv_range}{rv_note}")
         if len(ema_view):
-            cp1, cp2 = st.columns([4, 1])
-            nse_prefix = cp2.checkbox("Add NSE: prefix", value=False, key="nse_prefix",
-                                      help="TradingView watchlists accept 'NSE:NFL,NSE:CEMPRO'")
-            cp1.markdown(f"**📋 Copy tickers ({len(ema_view)})** — click the copy icon at the right of the box")
-            st.code(tickers_csv(ema_view, "NSE:" if nse_prefix else ""), language=None, wrap_lines=True)
+            _copy_button(tickers_csv(ema_view, "NSE:"), len(ema_view))
         if "green_volume" in ema_view and not exclude_red:
             ema_view = ema_view.assign(volume_color=ema_view["green_volume"].map({1.0: "🟢", 0.0: "🔴"}))
         display_cols = [c for c in ("symbol", "description", "change_pct", "relative_volume", "volume_color")
                         if c in ema_view.columns]
-        st.dataframe(
-            ema_view[display_cols], width="stretch", hide_index=True,
-            column_config={
-                "symbol": st.column_config.TextColumn("Symbol"),
-                "description": st.column_config.TextColumn("Company"),
-                "change_pct": st.column_config.NumberColumn("Today's Change %", format="%.2f"),
-                "relative_volume": st.column_config.NumberColumn("Relative Volume", format="%.2f"),
-                "volume_color": st.column_config.TextColumn("Volume"),
-            },
-        )
+        with st.expander("Show list", expanded=False):
+            st.dataframe(
+                ema_view[display_cols], width="stretch", hide_index=True,
+                column_config={
+                    "symbol": st.column_config.TextColumn("Symbol"),
+                    "description": st.column_config.TextColumn("Company"),
+                    "change_pct": st.column_config.NumberColumn("Today's Change %", format="%.2f"),
+                    "relative_volume": st.column_config.NumberColumn("Relative Volume", format="%.2f"),
+                    "volume_color": st.column_config.TextColumn("Volume"),
+                },
+            )
 
 with tab_rank:
     only_hits = st.toggle("Only show stocks with at least one match", value=True)
