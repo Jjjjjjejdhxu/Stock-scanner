@@ -214,6 +214,8 @@ exclude_red = st.sidebar.checkbox(
     "Exclude red volume", value=bool(params.get("exclude_red_volume", True)), key="exclude_red",
     help="Red = close below open (TradingView Volume default). Without an Open column the app "
          "uses today's change % below 0 instead.")
+if exclude_red and vc_basis == "open" and loaded.open_timeframe:
+    st.sidebar.caption(f"Red = Price < Open, {loaded.open_timeframe}.")
 if exclude_red and vc_basis == "prev_close":
     st.sidebar.caption("ℹ️ No Open column in file — red = today's change % < 0. "
                        "Add **Open, 1 day** to your export for TradingView's rule.")

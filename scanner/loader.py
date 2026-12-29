@@ -75,6 +75,7 @@ class LoadResult:
     sheet: str
     renamed: dict = field(default_factory=dict)
     ema_timeframe: str = ""  # e.g. "1 day", "15 minutes"; "" if not stated in headers
+    open_timeframe: str = ""  # timeframe of the Open column used for red volume
     warnings: List[str] = field(default_factory=list)
 
 
@@ -112,6 +113,38 @@ def normalise_columns(df: pd.DataFrame) -> tuple:
     return out, renamed
 
 
+# Canonical column -> header prefix (after _norm) of its timeframe-tagged TradingView variants.
+_TF_COLS = {"open": r"open(?:_price)?", "close": r"price", "change_pct": r"(?:price_)?change_pct",
+            "volume": r"volume", "relative_volume": r"relative_volume"}
+
+
+def _col_timeframe(col: str) -> str:
+    """'Open, 15 minutes' -> '15 minutes'; 'Open, 1 day' -> '1 day'; 'Open' -> ''."""
+    m = re.search(r"_(" + _TF + r")$", _norm(col))
+    return m.group(1).replace("_", " ") if m else ""
+
+
+def _prefer_timeframe(raw: pd.DataFrame, df: pd.DataFrame, renamed: dict, tf: str) -> tuple:
+    """When a file has e.g. both 'Open, 1 day' and 'Open, 15 minutes', use the one that
+    matches the EMA timeframe as the canonical column (the other keeps its long name)."""
+    cols = list(df.columns)
+    tf_norm = _norm(tf)
+    for canon, prefix in _TF_COLS.items():
+        want = re.compile(rf"^{prefix}_{tf_norm}$")
+        match = [i for i, c in enumerate(raw.columns) if want.match(_norm(c))]
+        cur = [i for i, c in enumerate(cols) if c == canon]
+        if not match or (cur and cur[0] == match[0]):
+            continue
+        if cur:  # demote the other-timeframe column to its long name
+            cols[cur[0]] = _norm(raw.columns[cur[0]])
+            renamed.pop(raw.columns[cur[0]], None)
+        cols[match[0]] = canon
+        renamed[raw.columns[match[0]]] = canon
+    out = df.copy()
+    out.columns = cols
+    return out, renamed
+
+
 def detect_mode(df: pd.DataFrame) -> str:
     if "date" in df.columns and "close" in df.columns and "symbol" in df.columns:
         if df.groupby("symbol").size().max() > 1:
@@ -134,6 +167,14 @@ def prepare_dataframe(raw: pd.DataFrame, source: str = "data") -> LoadResult:
     raw = raw.dropna(how="all").dropna(axis=1, how="all")
     df, renamed = normalise_columns(raw)
     warnings: List[str] = []
+
+    tfs = sorted({m.group(1).replace("_", " ") for c in raw.columns
+                  if (m := _TF_RE.match(_norm(c))) and renamed.get(c, "").startswith("ema_")})
+    if len(tfs) > 1:
+        warnings.append(f"EMA columns use mixed timeframes {tfs}; only the first of each length is used.")
+    if tfs:
+        df, renamed = _prefer_timeframe(raw, df, renamed, tfs[0])
+    open_src = next((c for c in raw.columns if renamed.get(c, c) == "open"), None)
 
     if "symbol" not in df.columns:
         raise ValueError(
@@ -174,10 +215,10 @@ def prepare_dataframe(raw: pd.DataFrame, source: str = "data") -> LoadResult:
             warnings.append(f"{dups} duplicate symbols found; keeping the last row for each.")
             df = df.drop_duplicates("symbol", keep="last")
 
-    tfs = sorted({m.group(1).replace("_", " ") for c in raw.columns
-                  if (m := _TF_RE.match(_norm(c))) and renamed.get(c, "").startswith("ema_")})
-    if len(tfs) > 1:
-        warnings.append(f"EMA columns use mixed timeframes {tfs}; only the first of each length is used.")
+    open_tf = _col_timeframe(open_src) if open_src else ""
+    if tfs and open_tf and open_tf != tfs[0] and mode == "snapshot":
+        warnings.append(f"EMAs are {tfs[0]} but red volume uses Open, {open_tf}. "
+                        f"Add 'Open, {tfs[0]}' to the export to check the {tfs[0]} candle.")
 
     return LoadResult(df=df.reset_index(drop=True), mode=mode, sheet=source, renamed=renamed,
-                      ema_timeframe=", ".join(tfs), warnings=warnings)
+                      ema_timeframe=", ".join(tfs), open_timeframe=open_tf, warnings=warnings)

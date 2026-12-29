@@ -333,3 +333,46 @@ def test_tradingview_all_15min_columns():
     df = prepare_dataframe(raw).df
     assert {"change_pct", "volume", "relative_volume", "open"} <= set(df.columns)
     assert df.loc[0, "relative_volume"] == 1.5
+
+
+@pytest.mark.parametrize("order", ["day_first", "15m_first"])
+def test_open_matching_ema_timeframe_is_used(order):
+    from scanner.loader import prepare_dataframe
+    opens = {"Open, 1 day": [90.0], "Open, 15 minutes": [101.0]}
+    if order == "15m_first":
+        opens = dict(reversed(list(opens.items())))
+    raw = pd.DataFrame({
+        "Symbol": ["AAA"], "Price": [100.3], **opens,
+        "Exponential moving average, 10, 15 minutes": [100.2],
+        "Exponential moving average, 20, 15 minutes": [100.1],
+        "Exponential moving average, 25, 15 minutes": [100.0],
+        "Relative volume, 15 minutes": [1.5],
+    })
+    r = prepare_dataframe(raw)
+    assert r.df.loc[0, "open"] == 101.0  # 15-min candle open, so this bar is red
+    assert r.open_timeframe == "15 minutes" and not r.warnings
+
+
+def test_warns_when_only_daily_open_with_intraday_emas():
+    from scanner.loader import prepare_dataframe
+    raw = pd.DataFrame({
+        "Symbol": ["AAA"], "Price": [100.3], "Open, 1 day": [90.0],
+        "Exponential moving average, 10, 15 minutes": [100.2],
+        "Exponential moving average, 20, 15 minutes": [100.1],
+        "Exponential moving average, 25, 15 minutes": [100.0],
+    })
+    r = prepare_dataframe(raw)
+    assert r.df.loc[0, "open"] == 90.0 and r.open_timeframe == "1 day"
+    assert any("Open, 15 minutes" in w for w in r.warnings)
+
+
+def test_daily_file_unchanged():
+    from scanner.loader import prepare_dataframe
+    raw = pd.DataFrame({
+        "Symbol": ["AAA"], "Price": [100.3], "Open, 1 day": [99.0],
+        "Exponential moving average, 10, 1 day": [100.2],
+        "Exponential moving average, 20, 1 day": [100.1],
+        "Exponential moving average, 25, 1 day": [100.0],
+    })
+    r = prepare_dataframe(raw)
+    assert r.df.loc[0, "open"] == 99.0 and not r.warnings and r.ema_timeframe == "1 day"
