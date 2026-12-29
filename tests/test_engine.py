@@ -318,3 +318,18 @@ def test_tradingview_ema_any_timeframe(tf):
     r = prepare_dataframe(raw)
     assert {"ema_10", "ema_20", "ema_25", "open", "close"} <= set(r.df.columns)
     assert r.ema_timeframe == tf
+
+
+def test_tradingview_all_15min_columns():
+    from scanner.loader import prepare_dataframe
+    raw = pd.DataFrame({
+        "Symbol": ["AAA"], "Price": [100.3], "Open, 1 day": [99.0],
+        "Exponential moving average, 10, 15 minutes": [100.2],
+        "Exponential moving average, 20, 15 minutes": [100.1],
+        "Exponential moving average, 25, 15 minutes": [100.0],
+        "Price change %, 15 minutes": [0.2], "Volume, 15 minutes": [500],
+        "Relative volume, 15 minutes": [1.5],
+    })
+    df = prepare_dataframe(raw).df
+    assert {"change_pct", "volume", "relative_volume", "open"} <= set(df.columns)
+    assert df.loc[0, "relative_volume"] == 1.5

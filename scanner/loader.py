@@ -60,11 +60,11 @@ PATTERN_ALIASES = [
     (re.compile(r"^(?:simple_moving_average|sma)_(\d+)(?:_1_?d(?:ay)?)?$"), "sma_{0}"),
     (re.compile(r"^(?:average_volume|avg_volume|avg_vol|volume_sma|sma_volume)_(\d+)(?:_?d(?:ays?)?)?$"),
      "avg_volume_{0}"),
-    (re.compile(r"^(?:price_)?change_pct_1_?d(?:ay)?$"), "change_pct"),
-    (re.compile(r"^volume_1_?d(?:ay)?$"), "volume"),
-    (re.compile(r"^price_1_?d(?:ay)?$"), "close"),
-    (re.compile(r"^open(?:_price)?(?:_1_?d(?:ay)?)?$"), "open"),
-    (re.compile(r"^relative_volume(?:_1_?d(?:ay)?)?$"), "relative_volume"),
+    (re.compile(r"^(?:price_)?change_pct_" + _TF + "$"), "change_pct"),
+    (re.compile(r"^volume_" + _TF + "$"), "volume"),
+    (re.compile(r"^price_" + _TF + "$"), "close"),
+    (re.compile(r"^open(?:_price)?(?:_" + _TF + ")?$"), "open"),
+    (re.compile(r"^relative_volume(?:_" + _TF + ")?$"), "relative_volume"),
 ]
 
 
