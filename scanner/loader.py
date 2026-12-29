@@ -176,6 +176,16 @@ def prepare_dataframe(raw: pd.DataFrame, source: str = "data") -> LoadResult:
         df, renamed = _prefer_timeframe(raw, df, renamed, tfs[0])
     open_src = next((c for c in raw.columns if renamed.get(c, c) == "open"), None)
 
+    # day_change_pct = today's (1-day) change %, kept separate so a 15-min file can carry both
+    # "Price change %, 15 minutes" (-> change_pct) and "Price change %, 1 day" (-> day_change_pct).
+    day_re = re.compile(r"^(?:price_)?change_pct_1_?d(?:ay)?$")
+    day_col = next((i for i, c in enumerate(raw.columns) if day_re.match(_norm(c))), None)
+    chg_src = next((c for c in raw.columns if renamed.get(c, c) == "change_pct"), None)
+    if day_col is not None:
+        df["day_change_pct"] = df.iloc[:, day_col]
+    elif chg_src is not None and _col_timeframe(chg_src) in ("", "1 day", "1 d", "1d"):
+        df["day_change_pct"] = df["change_pct"]
+
     if "symbol" not in df.columns:
         raise ValueError(
             "Could not find a symbol/ticker column. Expected one of: "

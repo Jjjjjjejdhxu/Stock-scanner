@@ -376,3 +376,26 @@ def test_daily_file_unchanged():
     })
     r = prepare_dataframe(raw)
     assert r.df.loc[0, "open"] == 99.0 and not r.warnings and r.ema_timeframe == "1 day"
+
+
+def test_day_change_pct_from_1day_column_in_15min_file():
+    from scanner.loader import prepare_dataframe
+    from scanner.filters import apply_ema_filters
+    raw = pd.DataFrame({
+        "Symbol": ["AAA", "BBB"], "Price": [100.3, 100.3], "Open, 1 day": [99.0, 99.0],
+        "Exponential moving average, 10, 15 minutes": [100.2, 100.2],
+        "Exponential moving average, 20, 15 minutes": [100.1, 100.1],
+        "Exponential moving average, 25, 15 minutes": [100.0, 100.0],
+        "Price change %, 15 minutes": [0.1, 0.9], "Price change %, 1 day": [2.5, 0.4],
+    })
+    df = prepare_dataframe(raw).df
+    assert df["change_pct"].tolist() == [0.1, 0.9]
+    assert df["day_change_pct"].tolist() == [2.5, 0.4]
+    df = df.assign(collision=1.0, price_above_cluster=1.0)
+    assert apply_ema_filters(df, min_change=1.0, change_col="day_change_pct")["symbol"].tolist() == ["AAA"]
+
+
+def test_day_change_pct_mirrors_change_pct_in_daily_file():
+    from scanner.loader import prepare_dataframe
+    raw = pd.DataFrame({"Symbol": ["AAA"], "Price": [10.0], "Price change %, 1 day": [1.5]})
+    assert prepare_dataframe(raw).df.loc[0, "day_change_pct"] == 1.5

@@ -260,6 +260,7 @@ with tab_ema:
     else:
         m = report.metrics
         cols = ["symbol", "description", "date", "close", "collision", "price_above_cluster", "change_pct",
+                "day_change_pct",
                 "relative_volume", "green_volume", "ema_spread_pct", "ema_10", "ema_20", "ema_25"]
         if "sector" in m:
             cols.append("sector")
@@ -271,7 +272,10 @@ with tab_ema:
         mode_sel = f1.radio("Show", SHOW_OPTIONS, horizontal=True)
         min_chg = f2.number_input("Min today's change %", value=None, step=0.5, format="%.2f",
                                   placeholder="no filter")
-        ema_view = apply_ema_filters(ema_view, mode_sel, min_chg, min_rv, exclude_red)
+        day_col = "day_change_pct" if "day_change_pct" in ema_view else "change_pct"
+        if loaded.ema_timeframe not in ("", "1 day") and day_col == "change_pct":
+            f2.caption(f"⚠️ No 'Price change %, 1 day' column; using {loaded.ema_timeframe} change.")
+        ema_view = apply_ema_filters(ema_view, mode_sel, min_chg, min_rv, exclude_red, change_col=day_col)
 
         sort_cols = [c for c in ("collision", "price_above_cluster", "relative_volume") if c in ema_view]
         ema_view = ema_view.sort_values(sort_cols, ascending=False, na_position="last")
@@ -291,7 +295,7 @@ with tab_ema:
             _copy_button(tickers_csv(ema_view, "NSE:"), len(ema_view))
         if "green_volume" in ema_view and not exclude_red:
             ema_view = ema_view.assign(volume_color=ema_view["green_volume"].map({1.0: "🟢", 0.0: "🔴"}))
-        display_cols = [c for c in ("symbol", "description", "change_pct", "relative_volume", "volume_color")
+        display_cols = [c for c in ("symbol", "description", day_col, "relative_volume", "volume_color")
                         if c in ema_view.columns]
         with st.expander("Show list", expanded=False):
             st.dataframe(
@@ -299,7 +303,7 @@ with tab_ema:
                 column_config={
                     "symbol": st.column_config.TextColumn("Symbol"),
                     "description": st.column_config.TextColumn("Company"),
-                    "change_pct": st.column_config.NumberColumn("Today's Change %", format="%.2f"),
+                    day_col: st.column_config.NumberColumn("Today's Change %", format="%.2f"),
                     "relative_volume": st.column_config.NumberColumn("Relative Volume", format="%.2f"),
                     "volume_color": st.column_config.TextColumn("Volume"),
                 },
