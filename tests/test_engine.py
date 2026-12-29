@@ -303,3 +303,18 @@ def test_volume_colour_history_mode():
     df = pd.DataFrame({"symbol": "H", "date": dates, "open": close + 0.5, "close": close, "volume": 1000})
     m = run_scans(load_file(_xlsx(df), filename="x.xlsx"), []).metrics.iloc[0]
     assert m["green_volume"] == 0      # closed below open on the last bar
+
+
+@pytest.mark.parametrize("tf", ["15 minutes", "1 hour", "1 day"])
+def test_tradingview_ema_any_timeframe(tf):
+    from scanner.loader import prepare_dataframe
+    raw = pd.DataFrame({
+        "Symbol": ["AAA"], "Price": [100.3], "Open, 1 day": [99.0],
+        f"Exponential moving average, 10, {tf}": [100.2],
+        f"Exponential moving average, 20, {tf}": [100.1],
+        f"Exponential moving average, 25, {tf}": [100.0],
+        "Price change %, 1 day": [1.0], "Relative volume, 1 day": [2.0],
+    })
+    r = prepare_dataframe(raw)
+    assert {"ema_10", "ema_20", "ema_25", "open", "close"} <= set(r.df.columns)
+    assert r.ema_timeframe == tf

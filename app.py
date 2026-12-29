@@ -135,7 +135,8 @@ except Exception as e:
     st.stop()
 
 applicable = [s for s in all_scans if s.applies_to(loaded.mode)]
-st.sidebar.markdown(f"**Detected:** `{loaded.mode}` · {loaded.df['symbol'].nunique()} symbols")
+_tf = f" · EMAs `{loaded.ema_timeframe}`" if loaded.ema_timeframe else ""
+st.sidebar.markdown(f"**Detected:** `{loaded.mode}` · {loaded.df['symbol'].nunique()} symbols{_tf}")
 params["collision_threshold"] = st.sidebar.number_input(
     "EMA Collision Gap (%)", min_value=0.0, value=float(params.get("collision_threshold", 0.30)),
     step=0.05, format="%.2f")
@@ -236,7 +237,8 @@ with tab_ema:
         rv_range = f" · rel vol ≥ {min_rv:.2f}" if min_rv is not None else ""
         if exclude_red:
             rv_range += " · red volume excluded"
-        st.caption(f"{len(ema_view)} stock(s) · gap ≤ {params['collision_threshold']:.2f}%{rv_range}{rv_note}")
+        tf_note = f" · {loaded.ema_timeframe} EMAs" if loaded.ema_timeframe else ""
+        st.caption(f"{len(ema_view)} stock(s){tf_note} · gap ≤ {params['collision_threshold']:.2f}%{rv_range}{rv_note}")
         if len(ema_view):
             cp1, cp2 = st.columns([4, 1])
             nse_prefix = cp2.checkbox("Add NSE: prefix", value=False, key="nse_prefix",

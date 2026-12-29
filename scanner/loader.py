@@ -45,12 +45,18 @@ COLUMN_ALIASES = {
 }
 
 
+# Optional timeframe suffix on indicator headers, after _norm():
+#   1_day, 1d, 15_minutes, 15_min, 15m, 1_hour, 4h, 1_week ...
+_TF = r"\d+_?(?:minutes?|mins?|m|hours?|h|days?|d|weeks?|w|months?)"
+_TF_RE = re.compile(r"^(?:exponential_moving_average|ema)_\d+_(" + _TF + ")$")
+
 # TradingView screener export headers, after _norm():
+#   "Exponential moving average, 10, 15 minutes" -> ..._10_15_minutes -> ema_10
 #   "Exponential moving average, 10, 1 day" -> exponential_moving_average_10_1_day -> ema_10
 #   "Average volume, 10 days"               -> average_volume_10_days              -> avg_volume_10
 #   "Price change %, 1 day"                 -> price_change_pct_1_day              -> change_pct
 PATTERN_ALIASES = [
-    (re.compile(r"^(?:exponential_moving_average|ema)_(\d+)(?:_1_?d(?:ay)?)?$"), "ema_{0}"),
+    (re.compile(r"^(?:exponential_moving_average|ema)_(\d+)(?:_" + _TF + ")?$"), "ema_{0}"),
     (re.compile(r"^(?:simple_moving_average|sma)_(\d+)(?:_1_?d(?:ay)?)?$"), "sma_{0}"),
     (re.compile(r"^(?:average_volume|avg_volume|avg_vol|volume_sma|sma_volume)_(\d+)(?:_?d(?:ays?)?)?$"),
      "avg_volume_{0}"),
@@ -68,6 +74,7 @@ class LoadResult:
     mode: str  # "history" | "snapshot"
     sheet: str
     renamed: dict = field(default_factory=dict)
+    ema_timeframe: str = ""  # e.g. "1 day", "15 minutes"; "" if not stated in headers
     warnings: List[str] = field(default_factory=list)
 
 
@@ -167,5 +174,10 @@ def prepare_dataframe(raw: pd.DataFrame, source: str = "data") -> LoadResult:
             warnings.append(f"{dups} duplicate symbols found; keeping the last row for each.")
             df = df.drop_duplicates("symbol", keep="last")
 
-    return LoadResult(df=df.reset_index(drop=True), mode=mode, sheet=source,
-                      renamed=renamed, warnings=warnings)
+    tfs = sorted({m.group(1).replace("_", " ") for c in raw.columns
+                  if (m := _TF_RE.match(_norm(c))) and renamed.get(c, "").startswith("ema_")})
+    if len(tfs) > 1:
+        warnings.append(f"EMA columns use mixed timeframes {tfs}; only the first of each length is used.")
+
+    return LoadResult(df=df.reset_index(drop=True), mode=mode, sheet=source, renamed=renamed,
+                      ema_timeframe=", ".join(tfs), warnings=warnings)
